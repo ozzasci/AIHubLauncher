@@ -1,16 +1,21 @@
 package com.example.aihublauncher
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.WallpaperManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
+import android.util.Base64
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -41,9 +46,13 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.CameraAlt
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
@@ -54,9 +63,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -72,8 +84,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -91,10 +105,17 @@ data class WebShortcut(
     val category: String = "Araçlar"
 )
 
+data class NoteItem(
+    val id: String,
+    val text: String,
+    val date: String
+)
+
 data class ChatMessage(
     val text: String,
     val isUser: Boolean,
-    val isSystem: Boolean = false
+    val isSystem: Boolean = false,
+    val hasImage: Boolean = false
 )
 
 data class ModelOption(
@@ -110,8 +131,8 @@ data class QuickPromptChip(
 )
 
 val FREE_TIER_MODELS = listOf(
-    ModelOption("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "Ücretsiz & Prepay • En Yüksek Kota & Hız"),
-    ModelOption("gemini-2.5-flash", "Gemini 2.5 Flash", "Dengeli & Akıllı"),
+    ModelOption("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "En Yüksek Kota & Hız • Görsel Destekli"),
+    ModelOption("gemini-2.5-flash", "Gemini 2.5 Flash", "Dengeli & Akıllı • Görsel Destekli"),
     ModelOption("gemini-2.0-flash", "Gemini 2.0 Flash", "Alternatif Hızlı Model")
 )
 
@@ -122,24 +143,21 @@ val QUICK_CHIPS = listOf(
     QuickPromptChip("🏛️ Günün Tarih Notu", "Bugünün tarihine veya dünya tarihine dair kısa, ilginç bir tarihi bilgi paylaş.", true),
     QuickPromptChip("🇬🇧 İngilizce Çevir", "Şu metni doğal İngilizceye çevir: ", false),
     QuickPromptChip("📝 Özetle", "Şu metni maddeler halinde kısaca özetle: ", false),
-    QuickPromptChip("💡 Pratik Fikir", "Günlük hayatımı kolaylaştıracak kısa bir verimlilik tavsiyesi ver.", true)
+    QuickPromptChip("📌 Not Al", "Not al: ", false)
 )
 
 fun getDefaultWebShortcuts(): List<WebShortcut> = listOf(
-    // Eğitim ve Sınav Sistemleri
     WebShortcut("def_1", "AKSİS", "🎓", "https://aksis.istanbul.edu.tr", "Eğitim"),
     WebShortcut("def_2", "AUZEF Sınav", "📝", "https://auzefsinav.istanbul.edu.tr", "Eğitim"),
     WebShortcut("def_3", "AUZEF", "📢", "https://auzef.istanbul.edu.tr", "Eğitim"),
     WebShortcut("def_4", "Kitaplık", "📚", "https://ataturkkitapligi.ibb.gov.tr", "Eğitim"),
     WebShortcut("def_5", "Arşivler", "🏛️", "https://www.devletarsivleri.gov.tr", "Eğitim"),
     WebShortcut("def_6", "Academia", "📖", "https://www.academia.edu", "Eğitim"),
-    // Kamu, Tapu ve Resmi İşlemler
     WebShortcut("def_7", "e-Devlet", "🇹🇷", "https://www.turkiye.gov.tr", "Kamu"),
     WebShortcut("def_8", "Web Tapu", "🏠", "https://webtapu.tkgm.gov.tr", "Kamu"),
     WebShortcut("def_9", "Parsel", "🗺️", "https://parselsorgu.tkgm.gov.tr", "Kamu"),
     WebShortcut("def_10", "e-Nabız", "🏥", "https://enabiz.gov.tr", "Kamu"),
     WebShortcut("def_11", "Vergi", "🧾", "https://ivd.gib.gov.tr", "Kamu"),
-    // Geliştirme, E-Ticaret ve Araçlar
     WebShortcut("def_12", "GitHub", "💻", "https://github.com", "Araçlar"),
     WebShortcut("def_13", "AI Studio", "🤖", "https://aistudio.google.com", "Araçlar"),
     WebShortcut("def_14", "NotebookLM", "🗒️", "https://notebooklm.google.com", "Eğitim"),
@@ -164,7 +182,7 @@ fun LauncherHomeScreen() {
     val prefs = remember { context.getSharedPreferences("AIHubPrefs", Context.MODE_PRIVATE) }
     val coroutineScope = rememberCoroutineScope()
 
-    // Text-To-Speech (Sesli Okuma) Kurulumu
+    // Text-To-Speech
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
     DisposableEffect(Unit) {
         var engine: TextToSpeech? = null
@@ -185,24 +203,39 @@ fun LauncherHomeScreen() {
     var pinnedPackages by remember {
         mutableStateOf(prefs.getStringSet("pinned_apps", emptySet()) ?: emptySet())
     }
-    var webShortcuts by remember {
-        mutableStateOf(loadWebShortcuts(prefs))
-    }
+    var webShortcuts by remember { mutableStateOf(loadWebShortcuts(prefs)) }
+    var notesList by remember { mutableStateOf(loadNotes(prefs)) }
+
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var selectedModel by remember {
         mutableStateOf(prefs.getString("gemini_model", "gemini-2.5-flash-lite") ?: "gemini-2.5-flash-lite")
     }
+    var cityName by remember { mutableStateOf(prefs.getString("weather_city", "Ankara") ?: "Ankara") }
     var autoSpeak by remember { mutableStateOf(prefs.getBoolean("auto_speak", false)) }
+    var useWallpaper by remember { mutableStateOf(prefs.getBoolean("use_wallpaper", false)) }
     var isGridExpanded by remember { mutableStateOf(prefs.getBoolean("grid_expanded", true)) }
     var selectedCategory by remember { mutableStateOf("Tümü") }
 
     var showAppDrawer by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAddWebDialog by remember { mutableStateOf(false) }
+    var showNotesDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     var chatInput by remember { mutableStateOf("") }
+    var attachedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember { mutableStateOf(false) }
+
+    // Hava Durumu & Saat & Pil
+    var currentTime by remember { mutableStateOf("") }
+    var currentDate by remember { mutableStateOf("") }
+    var batteryLevel by remember { mutableIntStateOf(100) }
+    var weatherText by remember { mutableStateOf("🌤️ --°C") }
+
+    // Duvar Kağıdı Çekme (İsteğe Bağlı)
+    val wallpaperDrawable = remember(useWallpaper) {
+        if (useWallpaper) loadSystemWallpaperSafely(context) else null
+    }
 
     val chatMessages = remember {
         mutableStateListOf<ChatMessage>().apply {
@@ -212,7 +245,7 @@ fun LauncherHomeScreen() {
             } else {
                 add(
                     ChatMessage(
-                        "✨ AI Hub Hazır!\n• Yukarıdaki sekmelerden kısayollarını kategoriye göre filtreleyebilirsin\n• Alt çubuktaki hızlı butonlarla tek dokunuşta komut verebilirsin.",
+                        "✨ AI Hub v3 Hazır!\n• 📷 Kamera veya 🖼️ Galeri ile belge/fotoğraf okutabilirsin\n• 'Not al: ...' yazarak veya söyleyerek hızlı not kaydedebilirsin.",
                         isUser = false,
                         isSystem = true
                     )
@@ -222,28 +255,27 @@ fun LauncherHomeScreen() {
     }
     val listState = rememberLazyListState()
 
-    // Canlı Saat & Pil Bilgisi
-    var currentTime by remember { mutableStateOf("") }
-    var currentDate by remember { mutableStateOf("") }
-    var batteryLevel by remember { mutableIntStateOf(100) }
-
     LaunchedEffect(Unit) {
         allApps = loadInstalledApps(context)
         while (true) {
             val now = Date()
             currentTime = SimpleDateFormat("HH:mm", Locale("tr")).format(now)
-            currentDate = SimpleDateFormat("d MMMM EEEE", Locale("tr")).format(now)
+            currentDate = SimpleDateFormat("d MMM EEE", Locale("tr")).format(now)
             val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
             batteryLevel = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             delay(15000)
         }
     }
 
+    // Hava Durumu Güncelleme
+    LaunchedEffect(cityName) {
+        weatherText = fetchWeatherInfo(cityName)
+    }
+
     val pinnedApps = remember(allApps, pinnedPackages) {
         allApps.filter { pinnedPackages.contains(it.packageName) }
     }
 
-    // Seçili Kategoriye Göre Filtrelenmiş Öğeler
     val displayedApps = remember(pinnedApps, selectedCategory) {
         if (selectedCategory == "Tümü" || selectedCategory == "Uygulamalar") pinnedApps else emptyList()
     }
@@ -287,22 +319,64 @@ fun LauncherHomeScreen() {
         saveWebShortcuts(prefs, list)
     }
 
+    fun saveNotesList(list: List<NoteItem>) {
+        notesList = list
+        saveNotes(prefs, list)
+    }
+
     fun addMessageAndSave(msg: ChatMessage) {
         chatMessages.add(msg)
         saveChatHistory(prefs, chatMessages)
     }
 
-    // Mesaj veya Sesli Komut İşleyici
+    // Kamera & Galeri Başlatıcıları
+    val cameraLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicturePreview()
+    ) { bitmap ->
+        if (bitmap != null) {
+            attachedBitmap = scaleBitmapDown(bitmap, 1024)
+            Toast.makeText(context, "Fotoğraf eklendi, sorunuzu yazıp gönderin", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val galleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val bmp = loadBitmapFromUri(context, uri)
+            if (bmp != null) {
+                attachedBitmap = scaleBitmapDown(bmp, 1024)
+                Toast.makeText(context, "Görsel eklendi, sorunuzu yazıp gönderin", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // Mesaj, Görsel veya Sesli Komut İşleyici
     fun handleUserQuery(rawQuery: String) {
-        val query = rawQuery.trim()
+        val currentImage = attachedBitmap
+        val query = rawQuery.trim().ifEmpty { if (currentImage != null) "Bu görseli analiz et ve önemli kısımları açıkla." else "" }
         if (query.isEmpty()) return
 
-        addMessageAndSave(ChatMessage(query, isUser = true))
+        attachedBitmap = null
+        addMessageAndSave(ChatMessage(query, isUser = true, hasImage = currentImage != null))
 
         val lower = query.lowercase(Locale("tr"))
-        val isOpenCommand = lower.contains("aç") || lower.contains("başlat") || lower.contains("gir")
 
-        // 1. Web Kısayollarında Ara
+        // 1. Hızlı Not Kaydetme Kontrolü ("Not al: ...")
+        if (currentImage == null && (lower.startsWith("not al") || lower.startsWith("not ekle") || lower.startsWith("kaydet:"))) {
+            val noteContent = query.replaceFirst(Regex("^(not al|not ekle|kaydet)\\s*:?\\s*", RegexOption.IGNORE_CASE), "").trim()
+            if (noteContent.isNotEmpty()) {
+                val dateStr = SimpleDateFormat("d MMM HH:mm", Locale("tr")).format(Date())
+                val newNote = NoteItem(UUID.randomUUID().toString(), noteContent, dateStr)
+                saveNotesList(listOf(newNote) + notesList)
+                addMessageAndSave(ChatMessage("📌 Not kaydedildi: \"$noteContent\"", isUser = false))
+                return
+            }
+        }
+
+        // 2. Doğal Dille Site / Uygulama Açma (Görsel yoksa)
+        val isOpenCommand = currentImage == null && (lower.contains("aç") || lower.contains("başlat") || lower.contains("gir"))
+
         val matchedWeb = if (isOpenCommand) {
             webShortcuts.find { lower.contains(it.title.lowercase(Locale("tr"))) }
         } else null
@@ -313,7 +387,6 @@ fun LauncherHomeScreen() {
             return
         }
 
-        // 2. Yüklü Uygulamalarda Ara
         val matchedApp = if (isOpenCommand) {
             allApps.find { lower.contains(it.label.lowercase(Locale("tr"))) }
         } else null
@@ -324,7 +397,7 @@ fun LauncherHomeScreen() {
             return
         }
 
-        // 3. Gemini API'ye Sor
+        // 3. Gemini API'ye Sor (Metin + Varsa Görsel)
         if (apiKey.isBlank()) {
             addMessageAndSave(ChatMessage("⚠️ Önce sağ üstteki ⚙️ simgesinden Gemini API anahtarını girmelisin.", isUser = false, isSystem = true))
             showSettingsDialog = true
@@ -333,7 +406,7 @@ fun LauncherHomeScreen() {
 
         isLoading = true
         coroutineScope.launch {
-            val reply = callGeminiApiWithHistory(apiKey, selectedModel, chatMessages.toList())
+            val reply = callGeminiApiMultimodal(apiKey, selectedModel, chatMessages.toList(), currentImage)
             isLoading = false
             addMessageAndSave(ChatMessage(reply, isUser = false))
             if (autoSpeak && !reply.startsWith("❌")) {
@@ -392,437 +465,612 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // ANA EKRAN ARAYÜZÜ
-    Column(
+    // ANA EKRAN KAPSAYICISI (Arka Plan Duvar Kağıdı Destekli)
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color(0xFF090D16), Color(0xFF111827), Color(0xFF090D16))
-                )
-            )
-            .statusBarsPadding()
-            .navigationBarsPadding()
+            .background(Color(0xFF090D16))
     ) {
-        // 1. ÜST BAR
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(currentTime, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Surface(
-                        color = Color(0xFF1E293B),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.BatteryChargingFull,
-                                contentDescription = null,
-                                tint = if (batteryLevel > 20) Color(0xFF4ADE80) else Color(0xFFF87171),
-                                modifier = Modifier.size(13.dp)
-                            )
-                            Text("%$batteryLevel", color = Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-                Text("$currentDate • $selectedModel", color = Color(0xFF94A3B8), fontSize = 11.sp)
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                IconButton(
-                    onClick = { showAddWebDialog = true },
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF1E293B))
-                ) {
-                    Icon(Icons.Default.Language, contentDescription = "Web Kısayolu Ekle", tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
-                }
-                IconButton(
-                    onClick = { showAppDrawer = true },
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF1E293B))
-                ) {
-                    Icon(Icons.Default.Apps, contentDescription = "Tüm Uygulamalar", tint = Color(0xFF60A5FA), modifier = Modifier.size(20.dp))
-                }
-                IconButton(
-                    onClick = {
-                        tts?.stop()
-                        chatMessages.clear()
-                        addMessageAndSave(ChatMessage("🧹 Sohbet geçmişi temizlendi.", isUser = false, isSystem = true))
-                    },
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF1E293B))
-                ) {
-                    Icon(Icons.Default.Delete, contentDescription = "Temizle", tint = Color(0xFF94A3B8), modifier = Modifier.size(20.dp))
-                }
-                IconButton(
-                    onClick = { showSettingsDialog = true },
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF1E293B))
-                ) {
-                    Icon(Icons.Default.Settings, contentDescription = "Ayarlar", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
-            }
+        if (wallpaperDrawable != null) {
+            Image(
+                painter = rememberDrawablePainter(drawable = wallpaperDrawable),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(0.28f)
+            )
         }
 
-        HorizontalDivider(color = Color(0xFF1E293B))
-
-        // 2. SABİTLENMİŞ UYGULAMALAR VE WEB KISAYOLLARI (Kategori Filtreli + 5 Sütunlu)
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0x66111827))
-                .animateContentSize()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color(0xD9090D16),
+                            Color(0xCC111827),
+                            Color(0xE6090D16)
+                        )
+                    )
+                )
+                .statusBarsPadding()
+                .navigationBarsPadding()
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable {
-                            isGridExpanded = !isGridExpanded
-                            prefs.edit().putBoolean("grid_expanded", isGridExpanded).apply()
-                        }
-                        .padding(vertical = 2.dp, horizontal = 4.dp)
-                ) {
-                    Text(
-                        "SABİTLENENLER (${displayedApps.size + displayedWebShortcuts.size})",
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Icon(
-                        imageVector = if (isGridExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (isGridExpanded) "Daralt" else "Genişlet",
-                        tint = Color(0xFF60A5FA),
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        "+ Web",
-                        color = Color(0xFF38BDF8),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { showAddWebDialog = true }
-                    )
-                    Text(
-                        "+ Uygulama",
-                        color = Color(0xFF60A5FA),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.clickable { showAppDrawer = true }
-                    )
-                }
-            }
-
-            // Kategori Filtreleme Sekmeleri
+            // 1. ÜST BAR (Saat, Hava Durumu, Pil, Notlar ve Butonlar)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                CATEGORIES.forEach { cat ->
-                    val isSelected = selectedCategory == cat
-                    Surface(
-                        color = if (isSelected) Color(0xFF2563EB) else Color(0xFF1E293B),
-                        shape = CircleShape,
-                        modifier = Modifier.clickable { selectedCategory = cat }
-                    ) {
-                        Text(
-                            text = cat,
-                            color = if (isSelected) Color.White else Color(0xFF94A3B8),
-                            fontSize = 11.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            if (displayedApps.isEmpty() && displayedWebShortcuts.isEmpty()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
-                        .clickable {
-                            if (selectedCategory == "Uygulamalar") showAppDrawer = true else showAddWebDialog = true
-                        }
-                        .padding(14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
+                Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Add, contentDescription = null, tint = Color(0xFF60A5FA))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            if (selectedCategory == "Uygulamalar") "Henüz sabitlenmiş uygulama yok (+ Uygulama)"
-                            else "Bu kategoride kısayol yok (+ Web)",
-                            color = Color(0xFFCBD5E1),
-                            fontSize = 12.sp
-                        )
-                    }
-                }
-            } else {
-                val gridMaxHeight = if (isGridExpanded) 340.dp else 155.dp
-
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(5),
-                    modifier = Modifier.heightIn(max = gridMaxHeight),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    // Sabitlenmiş Android Uygulamaları
-                    items(displayedApps, key = { it.packageName }) { app ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .combinedClickable(
-                                    onClick = { launchApp(app.packageName) },
-                                    onLongClick = {
-                                        togglePinApp(app.packageName)
-                                        Toast.makeText(context, "${app.label} kaldırıldı", Toast.LENGTH_SHORT).show()
-                                    }
-                                )
-                                .padding(2.dp)
-                        ) {
-                            Image(
-                                painter = rememberDrawablePainter(drawable = app.icon),
-                                contentDescription = app.label,
-                                modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                            )
-                            Spacer(modifier = Modifier.height(3.dp))
+                        Text(currentTime, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(8.dp)) {
                             Text(
-                                text = app.label,
-                                color = Color.White,
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
+                                text = weatherText,
+                                color = Color(0xFFBAE6FD),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
-                    }
-
-                    // Özel ve Varsayılan Web Kısayolları
-                    items(displayedWebShortcuts, key = { it.id }) { web ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .combinedClickable(
-                                    onClick = { openWebUrl(web.url) },
-                                    onLongClick = {
-                                        saveWebShortcutList(webShortcuts.filterNot { it.id == web.id })
-                                        Toast.makeText(context, "${web.title} kısayolu silindi", Toast.LENGTH_SHORT).show()
-                                    }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(8.dp)) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    Icons.Default.BatteryChargingFull,
+                                    contentDescription = null,
+                                    tint = if (batteryLevel > 20) Color(0xFF4ADE80) else Color(0xFFF87171),
+                                    modifier = Modifier.size(12.dp)
                                 )
-                                .padding(2.dp)
+                                Text("%$batteryLevel", color = Color(0xFFCBD5E1), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    Text("$currentDate • $cityName", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    // Notlarım Butonu (Rozetli)
+                    Box {
+                        IconButton(
+                            onClick = { showNotesDialog = true },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF1E293B))
                         ) {
+                            Icon(Icons.Default.EditNote, contentDescription = "Notlarım", tint = Color(0xFFFACC15), modifier = Modifier.size(20.dp))
+                        }
+                        if (notesList.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
-                                    .size(42.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF1E293B))
-                                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                                    .align(Alignment.TopEnd)
+                                    .size(15.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFEF4444)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(web.emoji, fontSize = 20.sp)
+                                Text("${notesList.size}", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                             }
-                            Spacer(modifier = Modifier.height(3.dp))
+                        }
+                    }
+
+                    IconButton(
+                        onClick = { showAddWebDialog = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF1E293B))
+                    ) {
+                        Icon(Icons.Default.Language, contentDescription = "Web Ekle", tint = Color(0xFF38BDF8), modifier = Modifier.size(19.dp))
+                    }
+                    IconButton(
+                        onClick = { showAppDrawer = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF1E293B))
+                    ) {
+                        Icon(Icons.Default.Apps, contentDescription = "Uygulamalar", tint = Color(0xFF60A5FA), modifier = Modifier.size(19.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            tts?.stop()
+                            chatMessages.clear()
+                            addMessageAndSave(ChatMessage("🧹 Sohbet temizlendi.", isUser = false, isSystem = true))
+                        },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF1E293B))
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = "Temizle", tint = Color(0xFF94A3B8), modifier = Modifier.size(19.dp))
+                    }
+                    IconButton(
+                        onClick = { showSettingsDialog = true },
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFF1E293B))
+                    ) {
+                        Icon(Icons.Default.Settings, contentDescription = "Ayarlar", tint = Color.White, modifier = Modifier.size(19.dp))
+                    }
+                }
+            }
+
+            HorizontalDivider(color = Color(0xFF1E293B))
+
+            // 2. SABİTLENMİŞ UYGULAMALAR VE WEB KISAYOLLARI
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0x55111827))
+                    .animateContentSize()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                isGridExpanded = !isGridExpanded
+                                prefs.edit().putBoolean("grid_expanded", isGridExpanded).apply()
+                            }
+                            .padding(vertical = 2.dp, horizontal = 4.dp)
+                    ) {
+                        Text(
+                            "SABİTLENENLER (${displayedApps.size + displayedWebShortcuts.size})",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(
+                            imageVector = if (isGridExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null,
+                            tint = Color(0xFF60A5FA),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            "+ Web",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { showAddWebDialog = true }
+                        )
+                        Text(
+                            "+ Uygulama",
+                            color = Color(0xFF60A5FA),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { showAppDrawer = true }
+                        )
+                    }
+                }
+
+                // Kategori Sekmeleri
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CATEGORIES.forEach { cat ->
+                        val isSelected = selectedCategory == cat
+                        Surface(
+                            color = if (isSelected) Color(0xFF2563EB) else Color(0xFF1E293B),
+                            shape = CircleShape,
+                            modifier = Modifier.clickable { selectedCategory = cat }
+                        ) {
                             Text(
-                                text = web.title,
-                                color = Color(0xFFBAE6FD),
-                                fontSize = 10.sp,
-                                lineHeight = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center
+                                text = cat,
+                                color = if (isSelected) Color.White else Color(0xFF94A3B8),
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
-            }
-        }
 
-        HorizontalDivider(color = Color(0xFF1E293B))
-
-        // 3. GEMINI SOHBET GEÇMİŞİ
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 10.dp)
-        ) {
-            items(chatMessages) { msg ->
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = when {
-                        msg.isSystem -> Alignment.Center
-                        msg.isUser -> Alignment.CenterEnd
-                        else -> Alignment.CenterStart
-                    }
-                ) {
-                    Surface(
-                        color = when {
-                            msg.isSystem -> Color(0x263B82F6)
-                            msg.isUser -> Color(0xFF2563EB)
-                            else -> Color(0xFF1E293B)
-                        },
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.widthIn(max = 315.dp)
+                if (displayedApps.isEmpty() && displayedWebShortcuts.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
+                            .clickable {
+                                if (selectedCategory == "Uygulamalar") showAppDrawer = true else showAddWebDialog = true
+                            }
+                            .padding(14.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Add, contentDescription = null, tint = Color(0xFF60A5FA))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = msg.text,
-                                color = if (msg.isSystem) Color(0xFF93C5FD) else Color.White,
-                                fontSize = if (msg.isSystem) 12.sp else 14.sp
+                                if (selectedCategory == "Uygulamalar") "Henüz sabitlenmiş uygulama yok (+ Uygulama)"
+                                else "Bu kategoride kısayol yok (+ Web)",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 12.sp
                             )
-                            if (!msg.isUser && !msg.isSystem) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.End
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                        contentDescription = "Sesli Dinle",
-                                        tint = Color(0xFF94A3B8),
-                                        modifier = Modifier
-                                            .size(18.dp)
-                                            .clickable {
-                                                tts?.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, null)
-                                            }
+                        }
+                    }
+                } else {
+                    val gridMaxHeight = if (isGridExpanded) 330.dp else 150.dp
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(5),
+                        modifier = Modifier.heightIn(max = gridMaxHeight),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(displayedApps, key = { it.packageName }) { app ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .combinedClickable(
+                                        onClick = { launchApp(app.packageName) },
+                                        onLongClick = {
+                                            togglePinApp(app.packageName)
+                                            Toast.makeText(context, "${app.label} kaldırıldı", Toast.LENGTH_SHORT).show()
+                                        }
                                     )
+                                    .padding(2.dp)
+                            ) {
+                                Image(
+                                    painter = rememberDrawablePainter(drawable = app.icon),
+                                    contentDescription = app.label,
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = app.label,
+                                    color = Color.White,
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+
+                        items(displayedWebShortcuts, key = { it.id }) { web ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .combinedClickable(
+                                        onClick = { openWebUrl(web.url) },
+                                        onLongClick = {
+                                            saveWebShortcutList(webShortcuts.filterNot { it.id == web.id })
+                                            Toast.makeText(context, "${web.title} silindi", Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+                                    .padding(2.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF1E293B))
+                                        .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(web.emoji, fontSize = 20.sp)
+                                }
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Text(
+                                    text = web.title,
+                                    color = Color(0xFFBAE6FD),
+                                    fontSize = 10.sp,
+                                    lineHeight = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = Color(0xFF1E293B))
+
+            // 3. GEMINI SOHBET GEÇMİŞİ
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(vertical = 10.dp)
+            ) {
+                items(chatMessages) { msg ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = when {
+                            msg.isSystem -> Alignment.Center
+                            msg.isUser -> Alignment.CenterEnd
+                            else -> Alignment.CenterStart
+                        }
+                    ) {
+                        Surface(
+                            color = when {
+                                msg.isSystem -> Color(0x263B82F6)
+                                msg.isUser -> Color(0xFF2563EB)
+                                else -> Color(0xFF1E293B)
+                            },
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.widthIn(max = 315.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                if (msg.hasImage) {
+                                    Text("🖼️ [Görsel Eklendi]", color = Color(0xFF93C5FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                }
+                                Text(
+                                    text = msg.text,
+                                    color = if (msg.isSystem) Color(0xFF93C5FD) else Color.White,
+                                    fontSize = if (msg.isSystem) 12.sp else 14.sp
+                                )
+                                if (!msg.isUser && !msg.isSystem) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.End
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = "Sesli Dinle",
+                                            tint = Color(0xFF94A3B8),
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clickable {
+                                                    tts?.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, null)
+                                                }
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-            if (isLoading) {
-                item {
-                    Text("Gemini düşünüyor...", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                if (isLoading) {
+                    item {
+                        Text("Gemini analiz ediyor...", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                    }
                 }
             }
-        }
 
-        // 4. HIZLI KOMUT ÇİPLERİ (Giriş Çubuğunun Hemen Üstü)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF090D16))
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            QUICK_CHIPS.forEach { chip ->
-                Surface(
-                    color = Color(0xFF1E293B),
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .border(1.dp, Color(0xFF334155), CircleShape)
-                        .clickable {
-                            if (chip.sendImmediately) {
-                                handleUserQuery(chip.promptText)
-                            } else {
-                                chatInput = chip.promptText
+            // 4. HIZLI KOMUT ÇİPLERİ
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xCC090D16))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                QUICK_CHIPS.forEach { chip ->
+                    Surface(
+                        color = Color(0xFF1E293B),
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .border(1.dp, Color(0xFF334155), CircleShape)
+                            .clickable {
+                                if (chip.sendImmediately) {
+                                    handleUserQuery(chip.promptText)
+                                } else {
+                                    chatInput = chip.promptText
+                                }
                             }
-                        }
-                ) {
-                    Text(
-                        text = chip.label,
-                        color = Color(0xFFE2E8F0),
-                        fontSize = 11.sp,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
+                    ) {
+                        Text(
+                            text = chip.label,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 11.sp,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
-        }
 
-        // 5. MESAJ VE SESLİ KOMUT ÇUBUĞU
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(Color(0xFF090D16))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = { startVoiceInput() },
-                modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF1E293B))
-            ) {
-                Icon(Icons.Default.Mic, contentDescription = "Sesli Komut", tint = Color(0xFF38BDF8))
+            // 5. EKLENEN GÖRSEL ÖNİZLEME (Varsa)
+            if (attachedBitmap != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(Color(0xFF111827))
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Image(
+                        bitmap = attachedBitmap!!.asImageBitmap(),
+                        contentDescription = "Seçilen Görsel",
+                        modifier = Modifier
+                            .size(46.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        "Görsel hazır. Sorunu yaz veya doğrudan gönder.",
+                        color = Color(0xFF93C5FD),
+                        fontSize = 12.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { attachedBitmap = null }) {
+                        Icon(Icons.Default.Close, contentDescription = "Görseli Kaldır", tint = Color(0xFFF87171))
+                    }
+                }
             }
-            Spacer(modifier = Modifier.width(6.dp))
-            OutlinedTextField(
-                value = chatInput,
-                onValueChange = { chatInput = it },
-                placeholder = { Text("Sor veya uygulama/site adı söyle...", color = Color(0xFF64748B), fontSize = 13.sp) },
-                modifier = Modifier.weight(1f),
-                shape = CircleShape,
-                singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color.White,
-                    unfocusedTextColor = Color.White,
-                    focusedContainerColor = Color(0xFF111827),
-                    unfocusedContainerColor = Color(0xFF111827),
-                    focusedBorderColor = Color(0xFF3B82F6),
-                    unfocusedBorderColor = Color(0xFF1E293B)
-                )
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            IconButton(
-                onClick = {
-                    val q = chatInput
-                    chatInput = ""
-                    handleUserQuery(q)
-                },
+
+            // 6. MESAJ, KAMERA, GALERİ VE SESLİ KOMUT ÇUBUĞU
+            Row(
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF3B82F6))
+                    .fillMaxWidth()
+                    .background(Color(0xE6090D16))
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White)
+                IconButton(
+                    onClick = { cameraLauncher.launch(null) },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1E293B))
+                ) {
+                    Icon(Icons.Default.CameraAlt, contentDescription = "Kamera", tint = Color(0xFF4ADE80), modifier = Modifier.size(19.dp))
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                IconButton(
+                    onClick = { galleryLauncher.launch("image/*") },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1E293B))
+                ) {
+                    Icon(Icons.Default.Image, contentDescription = "Galeri", tint = Color(0xFFC084FC), modifier = Modifier.size(19.dp))
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                IconButton(
+                    onClick = { startVoiceInput() },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF1E293B))
+                ) {
+                    Icon(Icons.Default.Mic, contentDescription = "Sesli Komut", tint = Color(0xFF38BDF8), modifier = Modifier.size(19.dp))
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                OutlinedTextField(
+                    value = chatInput,
+                    onValueChange = { chatInput = it },
+                    placeholder = { Text("Sor veya komut ver...", color = Color(0xFF64748B), fontSize = 13.sp) },
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedContainerColor = Color(0xFF111827),
+                        unfocusedContainerColor = Color(0xFF111827),
+                        focusedBorderColor = Color(0xFF3B82F6),
+                        unfocusedBorderColor = Color(0xFF1E293B)
+                    )
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                IconButton(
+                    onClick = {
+                        val q = chatInput
+                        chatInput = ""
+                        handleUserQuery(q)
+                    },
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF3B82F6))
+                ) {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
             }
         }
     }
 
-    // 6. TÜM UYGULAMALAR ÇEKMECESİ
+    // 7. NOTLARIM PENCERESİ
+    if (showNotesDialog) {
+        var newNoteInput by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showNotesDialog = false },
+            containerColor = Color(0xFF111827),
+            title = { Text("📌 Hızlı Notlarım (${notesList.size})", color = Color.White) },
+            text = {
+                Column(modifier = Modifier.heightIn(max = 360.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = newNoteInput,
+                            onValueChange = { newNoteInput = it },
+                            placeholder = { Text("Yeni not yaz...", fontSize = 13.sp) },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        IconButton(
+                            onClick = {
+                                if (newNoteInput.isNotBlank()) {
+                                    val dateStr = SimpleDateFormat("d MMM HH:mm", Locale("tr")).format(Date())
+                                    saveNotesList(listOf(NoteItem(UUID.randomUUID().toString(), newNoteInput.trim(), dateStr)) + notesList)
+                                    newNoteInput = ""
+                                }
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0xFF2563EB))
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Ekle", tint = Color.White)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                    if (notesList.isEmpty()) {
+                        Text("Henüz kayıtlı not yok. Sohbette 'Not al: ...' yazarak da ekleyebilirsin.", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                    } else {
+                        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(notesList, key = { it.id }) { note ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF1E293B))
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(note.text, color = Color.White, fontSize = 13.sp)
+                                        Text(note.date, color = Color(0xFF94A3B8), fontSize = 10.sp)
+                                    }
+                                    IconButton(onClick = {
+                                        saveNotesList(notesList.filterNot { it.id == note.id })
+                                    }) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFF87171), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showNotesDialog = false }) {
+                    Text("Kapat", color = Color(0xFF60A5FA))
+                }
+            }
+        )
+    }
+
+    // 8. TÜM UYGULAMALAR ÇEKMECESİ
     if (showAppDrawer) {
         ModalBottomSheet(
             onDismissRequest = {
@@ -915,7 +1163,7 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // 7. ÖZEL WEB KISAYOLU EKLEME PENCERESİ (Kategori Seçimli)
+    // 9. ÖZEL WEB KISAYOLU EKLEME PENCERESİ
     if (showAddWebDialog) {
         var title by remember { mutableStateOf("") }
         var emoji by remember { mutableStateOf("🌐") }
@@ -968,14 +1216,13 @@ fun LauncherHomeScreen() {
                     }
                     TextButton(
                         onClick = {
-                            val defaults = getDefaultWebShortcuts()
-                            saveWebShortcutList(defaults)
+                            saveWebShortcutList(getDefaultWebShortcuts())
                             showAddWebDialog = false
-                            Toast.makeText(context, "16 varsayılan link kategorileriyle yüklendi", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "16 varsayılan link yenilendi", Toast.LENGTH_SHORT).show()
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("🔄 16 Varsayılan Linki Kategorileriyle Yenile", color = Color(0xFF38BDF8), fontSize = 12.sp)
+                        Text("🔄 16 Varsayılan Linki Geri Yükle", color = Color(0xFF38BDF8), fontSize = 12.sp)
                     }
                 }
             },
@@ -991,7 +1238,7 @@ fun LauncherHomeScreen() {
                         )
                         saveWebShortcutList(webShortcuts + newShortcut)
                         showAddWebDialog = false
-                        Toast.makeText(context, "${newShortcut.title} ($category) eklendi", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "${newShortcut.title} eklendi", Toast.LENGTH_SHORT).show()
                     }
                 }) {
                     Text("Ekle")
@@ -1005,35 +1252,35 @@ fun LauncherHomeScreen() {
         )
     }
 
-    // 8. AYARLAR PENCERESİ
+    // 10. AYARLAR PENCERESİ
     if (showSettingsDialog) {
         var tempKey by remember { mutableStateOf(apiKey) }
         var tempModel by remember { mutableStateOf(selectedModel) }
+        var tempCity by remember { mutableStateOf(cityName) }
         var tempAutoSpeak by remember { mutableStateOf(autoSpeak) }
+        var tempWallpaper by remember { mutableStateOf(useWallpaper) }
 
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
             containerColor = Color(0xFF111827),
             title = { Text("⚙️ AI Hub Ayarları", color = Color.White) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = tempKey,
                         onValueChange = { tempKey = it },
                         label = { Text("Gemini API Anahtarı") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
-                        )
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
                     )
 
-                    Text(
-                        "Model Seçimi:",
-                        color = Color(0xFF93C5FD),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold
+                    OutlinedTextField(
+                        value = tempCity,
+                        onValueChange = { tempCity = it },
+                        label = { Text("Hava Durumu Şehri (Örn: Ankara)") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
                     )
 
                     FREE_TIER_MODELS.forEach { option ->
@@ -1043,16 +1290,13 @@ fun LauncherHomeScreen() {
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(if (tempModel == option.id) Color(0x333B82F6) else Color(0xFF1E293B))
                                 .clickable { tempModel = option.id }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            RadioButton(
-                                selected = tempModel == option.id,
-                                onClick = { tempModel = option.id }
-                            )
+                            RadioButton(selected = tempModel == option.id, onClick = { tempModel = option.id })
                             Column {
-                                Text(option.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                                Text(option.subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                                Text(option.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text(option.subtitle, color = Color(0xFF94A3B8), fontSize = 10.sp)
                             }
                         }
                     }
@@ -1062,11 +1306,17 @@ fun LauncherHomeScreen() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Yanıtları Otomatik Sesli Oku", color = Color.White, fontSize = 13.sp)
-                        Switch(
-                            checked = tempAutoSpeak,
-                            onCheckedChange = { tempAutoSpeak = it }
-                        )
+                        Text("Yanıtları Otomatik Sesli Oku", color = Color.White, fontSize = 12.sp)
+                        Switch(checked = tempAutoSpeak, onCheckedChange = { tempAutoSpeak = it })
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Telefon Duvar Kağıdını Göster", color = Color.White, fontSize = 12.sp)
+                        Switch(checked = tempWallpaper, onCheckedChange = { tempWallpaper = it })
                     }
                 }
             },
@@ -1074,14 +1324,18 @@ fun LauncherHomeScreen() {
                 Button(onClick = {
                     apiKey = tempKey.trim()
                     selectedModel = tempModel.trim()
+                    cityName = tempCity.trim().ifBlank { "Ankara" }
                     autoSpeak = tempAutoSpeak
+                    useWallpaper = tempWallpaper
                     prefs.edit()
                         .putString("gemini_api_key", apiKey)
                         .putString("gemini_model", selectedModel)
+                        .putString("weather_city", cityName)
                         .putBoolean("auto_speak", autoSpeak)
+                        .putBoolean("use_wallpaper", useWallpaper)
                         .apply()
                     showSettingsDialog = false
-                    Toast.makeText(context, "Ayarlar Kaydedildi ($selectedModel)", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Ayarlar Kaydedildi", Toast.LENGTH_SHORT).show()
                 }) {
                     Text("Kaydet")
                 }
@@ -1096,6 +1350,79 @@ fun LauncherHomeScreen() {
 }
 
 // YARDIMCI FONKSİYONLAR
+
+@SuppressLint("MissingPermission")
+fun loadSystemWallpaperSafely(context: Context): Drawable? {
+    return try {
+        WallpaperManager.getInstance(context).drawable
+    } catch (e: Exception) {
+        null
+    }
+}
+
+suspend fun fetchWeatherInfo(city: String): String = withContext(Dispatchers.IO) {
+    try {
+        val encoded = URLEncoder.encode(city, "UTF-8")
+        val url = URL("https://wttr.in/$encoded?format=%c%t")
+        val conn = url.openConnection() as HttpURLConnection
+        conn.connectTimeout = 5000
+        conn.readTimeout = 5000
+        conn.setRequestProperty("User-Agent", "curl/7.68.0")
+        val text = conn.inputStream.bufferedReader().use { it.readText() }.trim()
+        if (text.isNotEmpty() && text.length < 25) text else "🌤️ --°C"
+    } catch (e: Exception) {
+        "🌤️ --°C"
+    }
+}
+
+fun scaleBitmapDown(bitmap: Bitmap, maxDimension: Int): Bitmap {
+    val ratio = maxDimension.toFloat() / maxOf(bitmap.width, bitmap.height)
+    if (ratio >= 1f) return bitmap
+    val newWidth = (bitmap.width * ratio).toInt()
+    val newHeight = (bitmap.height * ratio).toInt()
+    return Bitmap.createScaledBitmap(bitmap, newWidth, newHeight, true)
+}
+
+fun loadBitmapFromUri(context: Context, uri: Uri): Bitmap? {
+    return try {
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            BitmapFactory.decodeStream(stream)
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+fun bitmapToBase64(bitmap: Bitmap): String {
+    val stream = ByteArrayOutputStream()
+    bitmap.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+    return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+}
+
+fun saveNotes(prefs: android.content.SharedPreferences, list: List<NoteItem>) {
+    val arr = JSONArray()
+    list.forEach {
+        arr.put(JSONObject().apply {
+            put("id", it.id)
+            put("text", it.text)
+            put("date", it.date)
+        })
+    }
+    prefs.edit().putString("notes_json", arr.toString()).apply()
+}
+
+fun loadNotes(prefs: android.content.SharedPreferences): List<NoteItem> {
+    val raw = prefs.getString("notes_json", null) ?: return emptyList()
+    return try {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { i ->
+            val obj = arr.getJSONObject(i)
+            NoteItem(obj.getString("id"), obj.getString("text"), obj.getString("date"))
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
 
 fun saveWebShortcuts(prefs: android.content.SharedPreferences, list: List<WebShortcut>) {
     val arr = JSONArray()
@@ -1145,6 +1472,7 @@ fun saveChatHistory(prefs: android.content.SharedPreferences, messages: List<Cha
             put("text", it.text)
             put("isUser", it.isUser)
             put("isSystem", it.isSystem)
+            put("hasImage", it.hasImage)
         })
     }
     prefs.edit().putString("chat_history_json", arr.toString()).apply()
@@ -1159,7 +1487,8 @@ fun loadChatHistory(prefs: android.content.SharedPreferences): List<ChatMessage>
             ChatMessage(
                 text = obj.getString("text"),
                 isUser = obj.getBoolean("isUser"),
-                isSystem = obj.optBoolean("isSystem", false)
+                isSystem = obj.optBoolean("isSystem", false),
+                hasImage = obj.optBoolean("hasImage", false)
             )
         }
     } catch (e: Exception) {
@@ -1188,7 +1517,12 @@ suspend fun loadInstalledApps(context: Context): List<AppInfo> = withContext(Dis
         .sortedBy { it.label.lowercase(Locale("tr")) }
 }
 
-suspend fun callGeminiApiWithHistory(apiKey: String, model: String, history: List<ChatMessage>): String = withContext(Dispatchers.IO) {
+suspend fun callGeminiApiMultimodal(
+    apiKey: String,
+    model: String,
+    history: List<ChatMessage>,
+    imageBitmap: Bitmap?
+): String = withContext(Dispatchers.IO) {
     try {
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey")
         val conn = url.openConnection() as HttpURLConnection
@@ -1196,11 +1530,30 @@ suspend fun callGeminiApiWithHistory(apiKey: String, model: String, history: Lis
         conn.setRequestProperty("Content-Type", "application/json")
         conn.doOutput = true
 
+        val filteredHistory = history.filter { !it.isSystem }.takeLast(12)
         val contentsArray = JSONArray()
-        history.filter { !it.isSystem }.takeLast(12).forEach { msg ->
+
+        filteredHistory.forEachIndexed { index, msg ->
+            val partsArray = JSONArray()
+            partsArray.put(JSONObject().put("text", msg.text))
+
+            // En son kullanıcı mesajına görsel eklendiyse Base64 olarak ekle
+            if (index == filteredHistory.lastIndex && msg.isUser && imageBitmap != null) {
+                val base64Data = bitmapToBase64(imageBitmap)
+                partsArray.put(
+                    JSONObject().put(
+                        "inlineData",
+                        JSONObject().apply {
+                            put("mimeType", "image/jpeg")
+                            put("data", base64Data)
+                        }
+                    )
+                )
+            }
+
             contentsArray.put(JSONObject().apply {
                 put("role", if (msg.isUser) "user" else "model")
-                put("parts", JSONArray().put(JSONObject().put("text", msg.text)))
+                put("parts", partsArray)
             })
         }
 
