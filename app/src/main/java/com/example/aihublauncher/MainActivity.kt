@@ -17,12 +17,14 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -30,6 +32,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -39,6 +42,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
@@ -82,13 +87,64 @@ data class WebShortcut(
     val id: String,
     val title: String,
     val emoji: String,
-    val url: String
+    val url: String,
+    val category: String = "Araçlar"
 )
 
 data class ChatMessage(
     val text: String,
     val isUser: Boolean,
     val isSystem: Boolean = false
+)
+
+data class ModelOption(
+    val id: String,
+    val title: String,
+    val subtitle: String
+)
+
+data class QuickPromptChip(
+    val label: String,
+    val promptText: String,
+    val sendImmediately: Boolean
+)
+
+val FREE_TIER_MODELS = listOf(
+    ModelOption("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite", "Ücretsiz & Prepay • En Yüksek Kota & Hız"),
+    ModelOption("gemini-2.5-flash", "Gemini 2.5 Flash", "Dengeli & Akıllı"),
+    ModelOption("gemini-2.0-flash", "Gemini 2.0 Flash", "Alternatif Hızlı Model")
+)
+
+val CATEGORIES = listOf("Tümü", "Uygulamalar", "Eğitim", "Kamu", "Araçlar")
+
+val QUICK_CHIPS = listOf(
+    QuickPromptChip("📅 Bugünü Planla", "Bugün için verimli ve dengeli bir günlük çalışma ve iş planı önerir misin?", true),
+    QuickPromptChip("🏛️ Günün Tarih Notu", "Bugünün tarihine veya dünya tarihine dair kısa, ilginç bir tarihi bilgi paylaş.", true),
+    QuickPromptChip("🇬🇧 İngilizce Çevir", "Şu metni doğal İngilizceye çevir: ", false),
+    QuickPromptChip("📝 Özetle", "Şu metni maddeler halinde kısaca özetle: ", false),
+    QuickPromptChip("💡 Pratik Fikir", "Günlük hayatımı kolaylaştıracak kısa bir verimlilik tavsiyesi ver.", true)
+)
+
+fun getDefaultWebShortcuts(): List<WebShortcut> = listOf(
+    // Eğitim ve Sınav Sistemleri
+    WebShortcut("def_1", "AKSİS", "🎓", "https://aksis.istanbul.edu.tr", "Eğitim"),
+    WebShortcut("def_2", "AUZEF Sınav", "📝", "https://auzefsinav.istanbul.edu.tr", "Eğitim"),
+    WebShortcut("def_3", "AUZEF", "📢", "https://auzef.istanbul.edu.tr", "Eğitim"),
+    WebShortcut("def_4", "Kitaplık", "📚", "https://ataturkkitapligi.ibb.gov.tr", "Eğitim"),
+    WebShortcut("def_5", "Arşivler", "🏛️", "https://www.devletarsivleri.gov.tr", "Eğitim"),
+    WebShortcut("def_6", "Academia", "📖", "https://www.academia.edu", "Eğitim"),
+    // Kamu, Tapu ve Resmi İşlemler
+    WebShortcut("def_7", "e-Devlet", "🇹🇷", "https://www.turkiye.gov.tr", "Kamu"),
+    WebShortcut("def_8", "Web Tapu", "🏠", "https://webtapu.tkgm.gov.tr", "Kamu"),
+    WebShortcut("def_9", "Parsel", "🗺️", "https://parselsorgu.tkgm.gov.tr", "Kamu"),
+    WebShortcut("def_10", "e-Nabız", "🏥", "https://enabiz.gov.tr", "Kamu"),
+    WebShortcut("def_11", "Vergi", "🧾", "https://ivd.gib.gov.tr", "Kamu"),
+    // Geliştirme, E-Ticaret ve Araçlar
+    WebShortcut("def_12", "GitHub", "💻", "https://github.com", "Araçlar"),
+    WebShortcut("def_13", "AI Studio", "🤖", "https://aistudio.google.com", "Araçlar"),
+    WebShortcut("def_14", "NotebookLM", "🗒️", "https://notebooklm.google.com", "Eğitim"),
+    WebShortcut("def_15", "Shopier", "🛍️", "https://www.shopier.com", "Araçlar"),
+    WebShortcut("def_16", "TCDD Bilet", "🚄", "https://ebilet.tcddtasimacilik.gov.tr", "Araçlar")
 )
 
 class MainActivity : ComponentActivity() {
@@ -133,8 +189,12 @@ fun LauncherHomeScreen() {
         mutableStateOf(loadWebShortcuts(prefs))
     }
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
-    var selectedModel by remember { mutableStateOf(prefs.getString("gemini_model", "gemini-2.5-flash") ?: "gemini-2.5-flash") }
+    var selectedModel by remember {
+        mutableStateOf(prefs.getString("gemini_model", "gemini-2.5-flash-lite") ?: "gemini-2.5-flash-lite")
+    }
     var autoSpeak by remember { mutableStateOf(prefs.getBoolean("auto_speak", false)) }
+    var isGridExpanded by remember { mutableStateOf(prefs.getBoolean("grid_expanded", true)) }
+    var selectedCategory by remember { mutableStateOf("Tümü") }
 
     var showAppDrawer by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -152,7 +212,7 @@ fun LauncherHomeScreen() {
             } else {
                 add(
                     ChatMessage(
-                        "✨ AI Hub v2 Hazır!\n• Uygulamalar veya 🌐 web kısayolları ekleyebilirsin\n• Mikrofonla konuşabilir, yanıtları sesli dinleyebilirsin\n• Sohbet geçmişin otomatik kaydedilir.",
+                        "✨ AI Hub Hazır!\n• Yukarıdaki sekmelerden kısayollarını kategoriye göre filtreleyebilirsin\n• Alt çubuktaki hızlı butonlarla tek dokunuşta komut verebilirsin.",
                         isUser = false,
                         isSystem = true
                     )
@@ -181,6 +241,19 @@ fun LauncherHomeScreen() {
 
     val pinnedApps = remember(allApps, pinnedPackages) {
         allApps.filter { pinnedPackages.contains(it.packageName) }
+    }
+
+    // Seçili Kategoriye Göre Filtrelenmiş Öğeler
+    val displayedApps = remember(pinnedApps, selectedCategory) {
+        if (selectedCategory == "Tümü" || selectedCategory == "Uygulamalar") pinnedApps else emptyList()
+    }
+
+    val displayedWebShortcuts = remember(webShortcuts, selectedCategory) {
+        when (selectedCategory) {
+            "Tümü" -> webShortcuts
+            "Uygulamalar" -> emptyList()
+            else -> webShortcuts.filter { it.category.equals(selectedCategory, ignoreCase = true) }
+        }
     }
 
     fun launchApp(packageName: String) {
@@ -229,7 +302,7 @@ fun LauncherHomeScreen() {
         val lower = query.lowercase(Locale("tr"))
         val isOpenCommand = lower.contains("aç") || lower.contains("başlat") || lower.contains("gir")
 
-        // 1. Önce Web Kısayollarında Ara
+        // 1. Web Kısayollarında Ara
         val matchedWeb = if (isOpenCommand) {
             webShortcuts.find { lower.contains(it.title.lowercase(Locale("tr"))) }
         } else null
@@ -251,7 +324,7 @@ fun LauncherHomeScreen() {
             return
         }
 
-        // 3. Gemini API'ye Sor (Sohbet geçmişiyle birlikte)
+        // 3. Gemini API'ye Sor
         if (apiKey.isBlank()) {
             addMessageAndSave(ChatMessage("⚠️ Önce sağ üstteki ⚙️ simgesinden Gemini API anahtarını girmelisin.", isUser = false, isSystem = true))
             showSettingsDialog = true
@@ -263,7 +336,7 @@ fun LauncherHomeScreen() {
             val reply = callGeminiApiWithHistory(apiKey, selectedModel, chatMessages.toList())
             isLoading = false
             addMessageAndSave(ChatMessage(reply, isUser = false))
-            if (autoSpeak) {
+            if (autoSpeak && !reply.startsWith("❌")) {
                 tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, null)
             }
             if (chatMessages.isNotEmpty()) {
@@ -272,7 +345,7 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // Ses Tanıma (Speech-to-Text) Başlatıcısı
+    // Ses Tanıma Başlatıcısı
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -331,18 +404,18 @@ fun LauncherHomeScreen() {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        // 1. ÜST BAR (Saat, Tarih, Pil ve Butonlar)
+        // 1. ÜST BAR
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(currentTime, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(currentTime, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                    Spacer(modifier = Modifier.width(8.dp))
                     Surface(
                         color = Color(0xFF1E293B),
                         shape = RoundedCornerShape(8.dp)
@@ -355,33 +428,33 @@ fun LauncherHomeScreen() {
                                 Icons.Default.BatteryChargingFull,
                                 contentDescription = null,
                                 tint = if (batteryLevel > 20) Color(0xFF4ADE80) else Color(0xFFF87171),
-                                modifier = Modifier.size(14.dp)
+                                modifier = Modifier.size(13.dp)
                             )
                             Text("%$batteryLevel", color = Color(0xFFCBD5E1), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
-                Text(currentDate, color = Color(0xFF94A3B8), fontSize = 12.sp)
+                Text("$currentDate • $selectedModel", color = Color(0xFF94A3B8), fontSize = 11.sp)
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 IconButton(
                     onClick = { showAddWebDialog = true },
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF1E293B))
                 ) {
-                    Icon(Icons.Default.Language, contentDescription = "Web Kısayolu Ekle", tint = Color(0xFF38BDF8))
+                    Icon(Icons.Default.Language, contentDescription = "Web Kısayolu Ekle", tint = Color(0xFF38BDF8), modifier = Modifier.size(20.dp))
                 }
                 IconButton(
                     onClick = { showAppDrawer = true },
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF1E293B))
                 ) {
-                    Icon(Icons.Default.Apps, contentDescription = "Tüm Uygulamalar", tint = Color(0xFF60A5FA))
+                    Icon(Icons.Default.Apps, contentDescription = "Tüm Uygulamalar", tint = Color(0xFF60A5FA), modifier = Modifier.size(20.dp))
                 }
                 IconButton(
                     onClick = {
@@ -390,45 +463,65 @@ fun LauncherHomeScreen() {
                         addMessageAndSave(ChatMessage("🧹 Sohbet geçmişi temizlendi.", isUser = false, isSystem = true))
                     },
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF1E293B))
                 ) {
-                    Icon(Icons.Default.Delete, contentDescription = "Temizle", tint = Color(0xFF94A3B8))
+                    Icon(Icons.Default.Delete, contentDescription = "Temizle", tint = Color(0xFF94A3B8), modifier = Modifier.size(20.dp))
                 }
                 IconButton(
                     onClick = { showSettingsDialog = true },
                     modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(Color(0xFF1E293B))
                 ) {
-                    Icon(Icons.Default.Settings, contentDescription = "Ayarlar", tint = Color.White)
+                    Icon(Icons.Default.Settings, contentDescription = "Ayarlar", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
         }
 
         HorizontalDivider(color = Color(0xFF1E293B))
 
-        // 2. SABİTLENMİŞ UYGULAMALAR VE WEB KISAYOLLARI
+        // 2. SABİTLENMİŞ UYGULAMALAR VE WEB KISAYOLLARI (Kategori Filtreli + 5 Sütunlu)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(0x66111827))
-                .padding(14.dp)
+                .animateContentSize()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    "SABİTLENENLER (${pinnedApps.size + webShortcuts.size})",
-                    color = Color(0xFF94A3B8),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            isGridExpanded = !isGridExpanded
+                            prefs.edit().putBoolean("grid_expanded", isGridExpanded).apply()
+                        }
+                        .padding(vertical = 2.dp, horizontal = 4.dp)
+                ) {
+                    Text(
+                        "SABİTLENENLER (${displayedApps.size + displayedWebShortcuts.size})",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (isGridExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (isGridExpanded) "Daralt" else "Genişlet",
+                        tint = Color(0xFF60A5FA),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         "+ Web",
                         color = Color(0xFF38BDF8),
@@ -446,37 +539,70 @@ fun LauncherHomeScreen() {
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            // Kategori Filtreleme Sekmeleri
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CATEGORIES.forEach { cat ->
+                    val isSelected = selectedCategory == cat
+                    Surface(
+                        color = if (isSelected) Color(0xFF2563EB) else Color(0xFF1E293B),
+                        shape = CircleShape,
+                        modifier = Modifier.clickable { selectedCategory = cat }
+                    ) {
+                        Text(
+                            text = cat,
+                            color = if (isSelected) Color.White else Color(0xFF94A3B8),
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
 
-            if (pinnedApps.isEmpty() && webShortcuts.isEmpty()) {
+            if (displayedApps.isEmpty() && displayedWebShortcuts.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
-                        .clickable { showAppDrawer = true }
-                        .padding(16.dp),
+                        .clickable {
+                            if (selectedCategory == "Uygulamalar") showAppDrawer = true else showAddWebDialog = true
+                        }
+                        .padding(14.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Add, contentDescription = null, tint = Color(0xFF60A5FA))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Uygulama veya web kısayolu sabitle", color = Color(0xFFCBD5E1), fontSize = 13.sp)
+                        Text(
+                            if (selectedCategory == "Uygulamalar") "Henüz sabitlenmiş uygulama yok (+ Uygulama)"
+                            else "Bu kategoride kısayol yok (+ Web)",
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp
+                        )
                     }
                 }
             } else {
+                val gridMaxHeight = if (isGridExpanded) 340.dp else 155.dp
+
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
-                    modifier = Modifier.heightIn(max = 195.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    columns = GridCells.Fixed(5),
+                    modifier = Modifier.heightIn(max = gridMaxHeight),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    // Önce Sabitlenmiş Uygulamalar
-                    items(pinnedApps, key = { it.packageName }) { app ->
+                    // Sabitlenmiş Android Uygulamaları
+                    items(displayedApps, key = { it.packageName }) { app ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .combinedClickable(
                                     onClick = { launchApp(app.packageName) },
                                     onLongClick = {
@@ -484,20 +610,21 @@ fun LauncherHomeScreen() {
                                         Toast.makeText(context, "${app.label} kaldırıldı", Toast.LENGTH_SHORT).show()
                                     }
                                 )
-                                .padding(4.dp)
+                                .padding(2.dp)
                         ) {
                             Image(
                                 painter = rememberDrawablePainter(drawable = app.icon),
                                 contentDescription = app.label,
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = app.label,
                                 color = Color.White,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
@@ -505,12 +632,12 @@ fun LauncherHomeScreen() {
                         }
                     }
 
-                    // Ardından Özel Web Kısayolları
-                    items(webShortcuts, key = { it.id }) { web ->
+                    // Özel ve Varsayılan Web Kısayolları
+                    items(displayedWebShortcuts, key = { it.id }) { web ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .combinedClickable(
                                     onClick = { openWebUrl(web.url) },
                                     onLongClick = {
@@ -518,23 +645,24 @@ fun LauncherHomeScreen() {
                                         Toast.makeText(context, "${web.title} kısayolu silindi", Toast.LENGTH_SHORT).show()
                                     }
                                 )
-                                .padding(4.dp)
+                                .padding(2.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(RoundedCornerShape(14.dp))
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(Color(0xFF1E293B))
-                                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.4f), RoundedCornerShape(14.dp)),
+                                    .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text(web.emoji, fontSize = 22.sp)
+                                Text(web.emoji, fontSize = 20.sp)
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = web.title,
                                 color = Color(0xFFBAE6FD),
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center
@@ -555,7 +683,7 @@ fun LauncherHomeScreen() {
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(vertical = 12.dp)
+            contentPadding = PaddingValues(vertical = 10.dp)
         ) {
             items(chatMessages) { msg ->
                 Box(
@@ -610,12 +738,45 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 4. MESAJ VE SESLİ KOMUT ÇUBUĞU
+        // 4. HIZLI KOMUT ÇİPLERİ (Giriş Çubuğunun Hemen Üstü)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(Color(0xFF090D16))
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            QUICK_CHIPS.forEach { chip ->
+                Surface(
+                    color = Color(0xFF1E293B),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .border(1.dp, Color(0xFF334155), CircleShape)
+                        .clickable {
+                            if (chip.sendImmediately) {
+                                handleUserQuery(chip.promptText)
+                            } else {
+                                chatInput = chip.promptText
+                            }
+                        }
+                ) {
+                    Text(
+                        text = chip.label,
+                        color = Color(0xFFE2E8F0),
+                        fontSize = 11.sp,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+        }
+
+        // 5. MESAJ VE SESLİ KOMUT ÇUBUĞU
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(Color(0xFF090D16))
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -631,7 +792,7 @@ fun LauncherHomeScreen() {
             OutlinedTextField(
                 value = chatInput,
                 onValueChange = { chatInput = it },
-                placeholder = { Text("Sor veya uygulama adı söyle...", color = Color(0xFF64748B), fontSize = 13.sp) },
+                placeholder = { Text("Sor veya uygulama/site adı söyle...", color = Color(0xFF64748B), fontSize = 13.sp) },
                 modifier = Modifier.weight(1f),
                 shape = CircleShape,
                 singleLine = true,
@@ -661,7 +822,7 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // 5. TÜM UYGULAMALAR ÇEKMECESİ
+    // 6. TÜM UYGULAMALAR ÇEKMECESİ
     if (showAppDrawer) {
         ModalBottomSheet(
             onDismissRequest = {
@@ -754,11 +915,13 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // 6. ÖZEL WEB KISAYOLU EKLEME PENCERESİ
+    // 7. ÖZEL WEB KISAYOLU EKLEME PENCERESİ (Kategori Seçimli)
     if (showAddWebDialog) {
         var title by remember { mutableStateOf("") }
         var emoji by remember { mutableStateOf("🌐") }
         var url by remember { mutableStateOf("") }
+        var category by remember { mutableStateOf("Araçlar") }
+        val webCategories = listOf("Eğitim", "Kamu", "Araçlar")
 
         AlertDialog(
             onDismissRequest = { showAddWebDialog = false },
@@ -787,6 +950,33 @@ fun LauncherHomeScreen() {
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        webCategories.forEach { cat ->
+                            Surface(
+                                color = if (category == cat) Color(0xFF2563EB) else Color(0xFF1E293B),
+                                shape = CircleShape,
+                                modifier = Modifier.clickable { category = cat }
+                            ) {
+                                Text(
+                                    text = cat,
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            val defaults = getDefaultWebShortcuts()
+                            saveWebShortcutList(defaults)
+                            showAddWebDialog = false
+                            Toast.makeText(context, "16 varsayılan link kategorileriyle yüklendi", Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("🔄 16 Varsayılan Linki Kategorileriyle Yenile", color = Color(0xFF38BDF8), fontSize = 12.sp)
+                    }
                 }
             },
             confirmButton = {
@@ -796,11 +986,12 @@ fun LauncherHomeScreen() {
                             id = UUID.randomUUID().toString(),
                             title = title.trim(),
                             emoji = emoji.ifBlank { "🌐" },
-                            url = url.trim()
+                            url = url.trim(),
+                            category = category
                         )
                         saveWebShortcutList(webShortcuts + newShortcut)
                         showAddWebDialog = false
-                        Toast.makeText(context, "${newShortcut.title} eklendi", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, "${newShortcut.title} ($category) eklendi", Toast.LENGTH_SHORT).show()
                     }
                 }) {
                     Text("Ekle")
@@ -814,9 +1005,10 @@ fun LauncherHomeScreen() {
         )
     }
 
-    // 7. AYARLAR PENCERESİ (API Anahtarı & Otomatik Sesli Okuma)
+    // 8. AYARLAR PENCERESİ
     if (showSettingsDialog) {
         var tempKey by remember { mutableStateOf(apiKey) }
+        var tempModel by remember { mutableStateOf(selectedModel) }
         var tempAutoSpeak by remember { mutableStateOf(autoSpeak) }
 
         AlertDialog(
@@ -824,7 +1016,7 @@ fun LauncherHomeScreen() {
             containerColor = Color(0xFF111827),
             title = { Text("⚙️ AI Hub Ayarları", color = Color.White) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = tempKey,
                         onValueChange = { tempKey = it },
@@ -836,12 +1028,41 @@ fun LauncherHomeScreen() {
                             unfocusedTextColor = Color.White
                         )
                     )
+
+                    Text(
+                        "Model Seçimi:",
+                        color = Color(0xFF93C5FD),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+
+                    FREE_TIER_MODELS.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (tempModel == option.id) Color(0x333B82F6) else Color(0xFF1E293B))
+                                .clickable { tempModel = option.id }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = tempModel == option.id,
+                                onClick = { tempModel = option.id }
+                            )
+                            Column {
+                                Text(option.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                                Text(option.subtitle, color = Color(0xFF94A3B8), fontSize = 11.sp)
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Yanıtları Otomatik Sesli Oku", color = Color.White, fontSize = 14.sp)
+                        Text("Yanıtları Otomatik Sesli Oku", color = Color.White, fontSize = 13.sp)
                         Switch(
                             checked = tempAutoSpeak,
                             onCheckedChange = { tempAutoSpeak = it }
@@ -852,13 +1073,15 @@ fun LauncherHomeScreen() {
             confirmButton = {
                 Button(onClick = {
                     apiKey = tempKey.trim()
+                    selectedModel = tempModel.trim()
                     autoSpeak = tempAutoSpeak
                     prefs.edit()
                         .putString("gemini_api_key", apiKey)
+                        .putString("gemini_model", selectedModel)
                         .putBoolean("auto_speak", autoSpeak)
                         .apply()
                     showSettingsDialog = false
-                    Toast.makeText(context, "Ayarlar Kaydedildi", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "Ayarlar Kaydedildi ($selectedModel)", Toast.LENGTH_SHORT).show()
                 }) {
                     Text("Kaydet")
                 }
@@ -872,7 +1095,7 @@ fun LauncherHomeScreen() {
     }
 }
 
-// YARDIMCI FONKSİYONLAR (Kalıcı Kayıt & Gemini API)
+// YARDIMCI FONKSİYONLAR
 
 fun saveWebShortcuts(prefs: android.content.SharedPreferences, list: List<WebShortcut>) {
     val arr = JSONArray()
@@ -882,13 +1105,22 @@ fun saveWebShortcuts(prefs: android.content.SharedPreferences, list: List<WebSho
             put("title", it.title)
             put("emoji", it.emoji)
             put("url", it.url)
+            put("category", it.category)
         })
     }
-    prefs.edit().putString("web_shortcuts_json", arr.toString()).apply()
+    prefs.edit().putString("web_shortcuts_json", arr.toString()).putBoolean("defaults_seeded_v2", true).apply()
 }
 
 fun loadWebShortcuts(prefs: android.content.SharedPreferences): List<WebShortcut> {
-    val raw = prefs.getString("web_shortcuts_json", null) ?: return emptyList()
+    val raw = prefs.getString("web_shortcuts_json", null)
+    val seededV2 = prefs.getBoolean("defaults_seeded_v2", false)
+
+    if (raw == null || !seededV2) {
+        val defaults = getDefaultWebShortcuts()
+        saveWebShortcuts(prefs, defaults)
+        return defaults
+    }
+
     return try {
         val arr = JSONArray(raw)
         (0 until arr.length()).map { i ->
@@ -897,11 +1129,12 @@ fun loadWebShortcuts(prefs: android.content.SharedPreferences): List<WebShortcut
                 id = obj.getString("id"),
                 title = obj.getString("title"),
                 emoji = obj.getString("emoji"),
-                url = obj.getString("url")
+                url = obj.getString("url"),
+                category = obj.optString("category", "Araçlar")
             )
         }
     } catch (e: Exception) {
-        emptyList()
+        getDefaultWebShortcuts()
     }
 }
 
