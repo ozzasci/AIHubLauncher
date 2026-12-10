@@ -18,16 +18,22 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Gradle Kur ve APK Derle
+      - name: Gradle Kur
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
 
-      - name: Debug APK Oluştur
-        run: gradle assembleDebug --no-daemon -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
+      - name: Release APK Derle
+        run: gradle assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
 
-      - name: APK Dosyasını Paketle
+      - name: İmza Anahtarı Oluştur ve APK İmzala
+        run: |
+          keytool -genkey -v -keystore release.keystore -alias aihub -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=AIHub,O=Launcher,C=TR"
+          $ANDROID_HOME/build-tools/34.0.0/zipalign -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-aligned.apk
+          $ANDROID_HOME/build-tools/34.0.0/apksigner sign --ks release.keystore --ks-pass pass:123456 --key-pass pass:123456 --out AIHubLauncher-Release.apk app-aligned.apk
+
+      - name: Release APK Paketle
         uses: actions/upload-artifact@v4
         with:
-          name: AIHubLauncher-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: AIHubLauncher-Release-APK
+          path: AIHubLauncher-Release.apk
