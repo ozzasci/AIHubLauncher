@@ -40,6 +40,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -125,6 +126,7 @@ data class ModelOption(
 )
 
 data class QuickPromptChip(
+    val id: String,
     val label: String,
     val promptText: String,
     val sendImmediately: Boolean
@@ -138,12 +140,12 @@ val FREE_TIER_MODELS = listOf(
 
 val CATEGORIES = listOf("Tümü", "Uygulamalar", "Eğitim", "Kamu", "Araçlar")
 
-val QUICK_CHIPS = listOf(
-    QuickPromptChip("📅 Bugünü Planla", "Bugün için verimli ve dengeli bir günlük çalışma ve iş planı önerir misin?", true),
-    QuickPromptChip("🏛️ Günün Tarih Notu", "Bugünün tarihine veya dünya tarihine dair kısa, ilginç bir tarihi bilgi paylaş.", true),
-    QuickPromptChip("🇬🇧 İngilizce Çevir", "Şu metni doğal İngilizceye çevir: ", false),
-    QuickPromptChip("📝 Özetle", "Şu metni maddeler halinde kısaca özetle: ", false),
-    QuickPromptChip("📌 Not Al", "Not al: ", false)
+fun getDefaultQuickChips(): List<QuickPromptChip> = listOf(
+    QuickPromptChip("chip_1", "📝 Sınav Sorusu", "Tarih dersi sınav hazırlığı için bana 3 adet çoktan seçmeli deneme sorusu sor ve cevaplarını en altta ver.", true),
+    QuickPromptChip("chip_2", "📜 Osmanlıca/Metin", "Şu metni günümüz Türkçesine sadeleştirerek açıkla: ", false),
+    QuickPromptChip("chip_3", "📚 Konu Özetle", "Şu konuyu sınavda çıkabilecek kilit noktalarla maddeler halinde özetle: ", false),
+    QuickPromptChip("chip_4", "📅 Günü Planla", "Bugün için verimli ve dengeli bir çalışma ve iş planı oluştur.", true),
+    QuickPromptChip("chip_5", "📌 Not Al", "Not al: ", false)
 )
 
 fun getDefaultWebShortcuts(): List<WebShortcut> = listOf(
@@ -204,6 +206,7 @@ fun LauncherHomeScreen() {
         mutableStateOf(prefs.getStringSet("pinned_apps", emptySet()) ?: emptySet())
     }
     var webShortcuts by remember { mutableStateOf(loadWebShortcuts(prefs)) }
+    var quickChips by remember { mutableStateOf(loadQuickChips(prefs)) }
     var notesList by remember { mutableStateOf(loadNotes(prefs)) }
 
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
@@ -232,7 +235,6 @@ fun LauncherHomeScreen() {
     var batteryLevel by remember { mutableIntStateOf(100) }
     var weatherText by remember { mutableStateOf("🌤️ --°C") }
 
-    // Duvar Kağıdı Çekme (İsteğe Bağlı)
     val wallpaperDrawable = remember(useWallpaper) {
         if (useWallpaper) loadSystemWallpaperSafely(context) else null
     }
@@ -245,7 +247,7 @@ fun LauncherHomeScreen() {
             } else {
                 add(
                     ChatMessage(
-                        "✨ AI Hub v3 Hazır!\n• 📷 Kamera veya 🖼️ Galeri ile belge/fotoğraf okutabilirsin\n• 'Not al: ...' yazarak veya söyleyerek hızlı not kaydedebilirsin.",
+                        "✨ AI Hub Hazır!\n• ⚙️ Ayarlar menüsünden hava durumu şehrini ve alt çubuktaki hızlı komut butonlarını dilediğin gibi özelleştirebilirsin.",
                         isUser = false,
                         isSystem = true
                     )
@@ -267,7 +269,6 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // Hava Durumu Güncelleme
     LaunchedEffect(cityName) {
         weatherText = fetchWeatherInfo(cityName)
     }
@@ -317,6 +318,11 @@ fun LauncherHomeScreen() {
     fun saveWebShortcutList(list: List<WebShortcut>) {
         webShortcuts = list
         saveWebShortcuts(prefs, list)
+    }
+
+    fun saveQuickChipList(list: List<QuickPromptChip>) {
+        quickChips = list
+        saveQuickChips(prefs, list)
     }
 
     fun saveNotesList(list: List<NoteItem>) {
@@ -374,7 +380,7 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 2. Doğal Dille Site / Uygulama Açma (Görsel yoksa)
+        // 2. Doğal Dille Site / Uygulama Açma
         val isOpenCommand = currentImage == null && (lower.contains("aç") || lower.contains("başlat") || lower.contains("gir"))
 
         val matchedWeb = if (isOpenCommand) {
@@ -397,7 +403,7 @@ fun LauncherHomeScreen() {
             return
         }
 
-        // 3. Gemini API'ye Sor (Metin + Varsa Görsel)
+        // 3. Gemini API'ye Sor
         if (apiKey.isBlank()) {
             addMessageAndSave(ChatMessage("⚠️ Önce sağ üstteki ⚙️ simgesinden Gemini API anahtarını girmelisin.", isUser = false, isSystem = true))
             showSettingsDialog = true
@@ -465,7 +471,7 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // ANA EKRAN KAPSAYICISI (Arka Plan Duvar Kağıdı Destekli)
+    // ANA EKRAN KAPSAYICISI
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -497,7 +503,7 @@ fun LauncherHomeScreen() {
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // 1. ÜST BAR (Saat, Hava Durumu, Pil, Notlar ve Butonlar)
+            // 1. ÜST BAR
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -509,7 +515,11 @@ fun LauncherHomeScreen() {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(currentTime, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.width(6.dp))
-                        Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(8.dp)) {
+                        Surface(
+                            color = Color(0xFF1E293B),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.clickable { showSettingsDialog = true }
+                        ) {
                             Text(
                                 text = weatherText,
                                 color = Color(0xFFBAE6FD),
@@ -538,7 +548,6 @@ fun LauncherHomeScreen() {
                 }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    // Notlarım Butonu (Rozetli)
                     Box {
                         IconButton(
                             onClick = { showNotesDialog = true },
@@ -865,16 +874,17 @@ fun LauncherHomeScreen() {
                 }
             }
 
-            // 4. HIZLI KOMUT ÇİPLERİ
+            // 4. ÖZELLEŞTİRİLEBİLİR HIZLI KOMUT ÇİPLERİ
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(Color(0xCC090D16))
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                QUICK_CHIPS.forEach { chip ->
+                quickChips.forEach { chip ->
                     Surface(
                         color = Color(0xFF1E293B),
                         shape = CircleShape,
@@ -896,9 +906,25 @@ fun LauncherHomeScreen() {
                         )
                     }
                 }
+                // Hızlı Buton Düzenleme Kısayolu (+)
+                Surface(
+                    color = Color(0x333B82F6),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .border(1.dp, Color(0xFF3B82F6), CircleShape)
+                        .clickable { showSettingsDialog = true }
+                ) {
+                    Text(
+                        text = "+ Buton",
+                        color = Color(0xFF93C5FD),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
 
-            // 5. EKLENEN GÖRSEL ÖNİZLEME (Varsa)
+            // 5. EKLENEN GÖRSEL ÖNİZLEME
             if (attachedBitmap != null) {
                 Row(
                     modifier = Modifier
@@ -1252,7 +1278,7 @@ fun LauncherHomeScreen() {
         )
     }
 
-    // 10. AYARLAR PENCERESİ
+    // 10. AYARLAR PENCERESİ (Hava Durumu Şehri & Hızlı Komut Butonları Özelleştirme)
     if (showSettingsDialog) {
         var tempKey by remember { mutableStateOf(apiKey) }
         var tempModel by remember { mutableStateOf(selectedModel) }
@@ -1260,12 +1286,21 @@ fun LauncherHomeScreen() {
         var tempAutoSpeak by remember { mutableStateOf(autoSpeak) }
         var tempWallpaper by remember { mutableStateOf(useWallpaper) }
 
+        var newChipLabel by remember { mutableStateOf("") }
+        var newChipPrompt by remember { mutableStateOf("") }
+        var newChipAutoSend by remember { mutableStateOf(true) }
+
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
             containerColor = Color(0xFF111827),
             title = { Text("⚙️ AI Hub Ayarları", color = Color.White) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 430.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedTextField(
                         value = tempKey,
                         onValueChange = { tempKey = it },
@@ -1278,11 +1313,12 @@ fun LauncherHomeScreen() {
                     OutlinedTextField(
                         value = tempCity,
                         onValueChange = { tempCity = it },
-                        label = { Text("Hava Durumu Şehri (Örn: Ankara)") },
+                        label = { Text("Hava Durumu Şehri (Örn: Ankara, Trabzon)") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
                     )
 
+                    Text("Model Seçimi:", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     FREE_TIER_MODELS.forEach { option ->
                         Row(
                             modifier = Modifier
@@ -1317,6 +1353,73 @@ fun LauncherHomeScreen() {
                     ) {
                         Text("Telefon Duvar Kağıdını Göster", color = Color.White, fontSize = 12.sp)
                         Switch(checked = tempWallpaper, onCheckedChange = { tempWallpaper = it })
+                    }
+
+                    HorizontalDivider(color = Color(0xFF334155))
+                    Text("Alt Çubuk Hızlı Butonları:", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+
+                    quickChips.forEach { chip ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0xFF1E293B))
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(chip.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(chip.promptText, color = Color(0xFF94A3B8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                            IconButton(
+                                onClick = { saveQuickChipList(quickChips.filterNot { it.id == chip.id }) },
+                                modifier = Modifier.size(28.dp)
+                            ) {
+                                Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = newChipLabel,
+                        onValueChange = { newChipLabel = it },
+                        label = { Text("Yeni Buton Adı (Örn: ☕ Mola Fikri)") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                    )
+                    OutlinedTextField(
+                        value = newChipPrompt,
+                        onValueChange = { newChipPrompt = it },
+                        label = { Text("Gönderilecek Komut Metni") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Dokununca Anında Gönder", color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                        Switch(checked = newChipAutoSend, onCheckedChange = { newChipAutoSend = it })
+                    }
+                    Button(
+                        onClick = {
+                            if (newChipLabel.isNotBlank() && newChipPrompt.isNotBlank()) {
+                                val added = QuickPromptChip(
+                                    id = UUID.randomUUID().toString(),
+                                    label = newChipLabel.trim(),
+                                    promptText = newChipPrompt.trim(),
+                                    sendImmediately = newChipAutoSend
+                                )
+                                saveQuickChipList(quickChips + added)
+                                newChipLabel = ""
+                                newChipPrompt = ""
+                                Toast.makeText(context, "${added.label} eklendi", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("+ Yeni Hızlı Buton Ekle", fontSize = 12.sp)
                     }
                 }
             },
@@ -1397,6 +1500,38 @@ fun bitmapToBase64(bitmap: Bitmap): String {
     val stream = ByteArrayOutputStream()
     bitmap.compress(Bitmap.CompressFormat.JPEG, 80, stream)
     return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
+}
+
+fun saveQuickChips(prefs: android.content.SharedPreferences, list: List<QuickPromptChip>) {
+    val arr = JSONArray()
+    list.forEach {
+        arr.put(JSONObject().apply {
+            put("id", it.id)
+            put("label", it.label)
+            put("promptText", it.promptText)
+            put("sendImmediately", it.sendImmediately)
+        })
+    }
+    prefs.edit().putString("quick_chips_json", arr.toString()).apply()
+}
+
+fun loadQuickChips(prefs: android.content.SharedPreferences): List<QuickPromptChip> {
+    val raw = prefs.getString("quick_chips_json", null) ?: return getDefaultQuickChips()
+    return try {
+        val arr = JSONArray(raw)
+        if (arr.length() == 0) return getDefaultQuickChips()
+        (0 until arr.length()).map { i ->
+            val obj = arr.getJSONObject(i)
+            QuickPromptChip(
+                id = obj.getString("id"),
+                label = obj.getString("label"),
+                promptText = obj.getString("promptText"),
+                sendImmediately = obj.optBoolean("sendImmediately", true)
+            )
+        }
+    } catch (e: Exception) {
+        getDefaultQuickChips()
+    }
 }
 
 fun saveNotes(prefs: android.content.SharedPreferences, list: List<NoteItem>) {
@@ -1537,7 +1672,6 @@ suspend fun callGeminiApiMultimodal(
             val partsArray = JSONArray()
             partsArray.put(JSONObject().put("text", msg.text))
 
-            // En son kullanıcı mesajına görsel eklendiyse Base64 olarak ekle
             if (index == filteredHistory.lastIndex && msg.isUser && imageBitmap != null) {
                 val base64Data = bitmapToBase64(imageBitmap)
                 partsArray.put(
