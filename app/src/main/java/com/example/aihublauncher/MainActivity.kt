@@ -53,6 +53,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
@@ -117,6 +119,12 @@ data class AppInfo(
     val label: String,
     val packageName: String,
     val icon: Drawable
+)
+
+data class CategoryTab(
+    val name: String,
+    val icon: String,
+    val isBuiltIn: Boolean = false
 )
 
 data class WebShortcut(
@@ -298,8 +306,19 @@ val FREE_TIER_MODELS = listOf(
     ModelOption("gemini-2.0-flash", "Gemini 2.0 Flash", "Alternatif Hızlı Model")
 )
 
-val BASE_CATEGORIES = listOf("Tümü", "Uygulamalar", "Eğitim", "Kamu", "Araçlar")
+val TAB_ICON_PRESETS = listOf(
+    "📁", "📱", "🎓", "🏛️", "🛠️", "🏦", "🛒", "💼",
+    "🏠", "❤️", "🎮", "🎵", "📰", "✈️", "🩺", "⚖️"
+)
+
 const val MAX_FAVORITE_CONTACTS = 10
+
+fun getDefaultCategoryTabs(): List<CategoryTab> = listOf(
+    CategoryTab("Uygulamalar", "📱", isBuiltIn = true),
+    CategoryTab("Eğitim", "🎓", isBuiltIn = true),
+    CategoryTab("Kamu", "🏛️", isBuiltIn = true),
+    CategoryTab("Araçlar", "🛠️", isBuiltIn = true)
+)
 
 val WORD_BANK = listOf(
     WordEntry("İngilizce", "Ephemeral", "efemerıl", "Kısa ömürlü, geçici"),
@@ -417,11 +436,7 @@ fun LauncherHomeScreen(
     var quickChips by remember { mutableStateOf(loadQuickChips(prefs)) }
     var notesList by remember { mutableStateOf(loadNotes(prefs)) }
     var favoriteContacts by remember { mutableStateOf(loadFavoriteContacts(prefs)) }
-    var customCategories by remember { mutableStateOf(loadCustomCategories(prefs)) }
-
-    val allCategories = remember(customCategories) {
-        BASE_CATEGORIES + customCategories
-    }
+    var categoryTabs by remember { mutableStateOf(loadCategoryTabs(prefs)) }
 
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var selectedModel by remember {
@@ -464,6 +479,7 @@ fun LauncherHomeScreen(
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAddWebDialog by remember { mutableStateOf(false) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
+    var editingTab by remember { mutableStateOf<CategoryTab?>(null) }
     var showNotesDialog by remember { mutableStateOf(false) }
     var showAddFavContactDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -493,7 +509,6 @@ fun LauncherHomeScreen(
         if (useWallpaper) loadSystemWallpaperSafely(context) else null
     }
 
-    // Sohbet Geçmişi (Başlangıçta boş; kullanıcı mesaj yazdığında alan açılır)
     val chatMessages = remember {
         mutableStateListOf<ChatMessage>().apply {
             val saved = loadChatHistory(prefs).filter { !it.isSystem }
@@ -609,9 +624,9 @@ fun LauncherHomeScreen(
         saveFavoriteContacts(prefs, list)
     }
 
-    fun saveCustomCategoryList(list: List<String>) {
-        customCategories = list
-        saveCustomCategories(prefs, list)
+    fun saveCategoryTabList(list: List<CategoryTab>) {
+        categoryTabs = list
+        saveCategoryTabs(prefs, list)
     }
 
     fun addMessageAndSave(msg: ChatMessage) {
@@ -696,7 +711,6 @@ fun LauncherHomeScreen(
         }
     }
 
-    // Sık Kullanılan Kişi Seçici (10 Kişiye Kadar)
     val contactPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickContact()
     ) { contactUri ->
@@ -756,7 +770,7 @@ fun LauncherHomeScreen(
             }
         }
 
-        // 1. WhatsApp Hızlı Mesaj (Tüm doğal Türkçe kalıplar)
+        // 1. WhatsApp Hızlı Mesaj
         if (lower.contains("whatsapp") || lower.contains("vatsap")) {
             var rawName = ""
             var rawMsg = ""
@@ -1525,7 +1539,7 @@ fun LauncherHomeScreen(
 
             HorizontalDivider(color = theme.borderColor)
 
-            // 3. SABİTLENMİŞ UYGULAMALAR VE ÖZEL SEKMELİ WEB KISAYOLLARI
+            // 3. SABİTLENMİŞ UYGULAMALAR VE SİMGELİ / SIRALANABİLİR SEKMELİ WEB KISAYOLLARI
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1588,7 +1602,7 @@ fun LauncherHomeScreen(
                     }
                 }
 
-                // Kategori Sekmeleri (+ Özel Sekmeler)
+                // Kategori Sekmeleri (Tümü sabit + Simgeli & Uzun Basınca Sıralanabilir/Düzenlenebilir Sekmeler)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1597,32 +1611,52 @@ fun LauncherHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    allCategories.forEach { cat ->
-                        val isSelected = selectedCategory == cat
-                        val isCustom = customCategories.contains(cat)
+                    // Sabit "Tümü" Sekmesi
+                    val isAllSelected = selectedCategory == "Tümü"
+                    Surface(
+                        color = if (isAllSelected) theme.primaryAccent else theme.surfaceBg,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .border(1.dp, if (isAllSelected) theme.primaryAccent else theme.borderColor, CircleShape)
+                            .clickable { selectedCategory = "Tümü" }
+                    ) {
+                        Text(
+                            text = "✨ Tümü",
+                            color = if (isAllSelected) Color.White else theme.textSecondary,
+                            fontSize = 11.sp,
+                            fontWeight = if (isAllSelected) FontWeight.Bold else FontWeight.Medium,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    // Kullanıcının Sıralayabileceği ve Simgesini Değiştirebileceği Sekmeler
+                    categoryTabs.forEach { tab ->
+                        val isSelected = selectedCategory == tab.name
                         Surface(
                             color = if (isSelected) theme.primaryAccent else theme.surfaceBg,
                             shape = CircleShape,
                             modifier = Modifier
                                 .border(1.dp, if (isSelected) theme.primaryAccent else theme.borderColor, CircleShape)
                                 .combinedClickable(
-                                    onClick = { selectedCategory = cat },
-                                    onLongClick = {
-                                        if (isCustom) {
-                                            saveCustomCategoryList(customCategories.filterNot { it == cat })
-                                            if (selectedCategory == cat) selectedCategory = "Tümü"
-                                            Toast.makeText(context, "\"$cat\" sekmesi silindi", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
+                                    onClick = { selectedCategory = tab.name },
+                                    onLongClick = { editingTab = tab }
                                 )
                         ) {
-                            Text(
-                                text = cat,
-                                color = if (isSelected) Color.White else theme.textSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (tab.icon.isNotBlank()) {
+                                    Text(text = tab.icon, fontSize = 12.sp)
+                                }
+                                Text(
+                                    text = tab.name,
+                                    color = if (isSelected) Color.White else theme.textSecondary,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            }
                         }
                     }
                 }
@@ -1651,7 +1685,6 @@ fun LauncherHomeScreen(
                         }
                     }
                 } else {
-                    // Mesaj yokken kısayol alanı daha geniş açılır
                     val gridMaxHeight = when {
                         !hasActiveChat && isGridExpanded -> 460.dp
                         isGridExpanded -> 260.dp
@@ -1740,7 +1773,7 @@ fun LauncherHomeScreen(
 
             HorizontalDivider(color = theme.borderColor)
 
-            // 4. DİNAMİK SOHBET GEÇMİŞİ (Sadece mesaj yazılınca görünür, boşken alanı kaplamaz)
+            // 4. DİNAMİK SOHBET GEÇMİŞİ
             if (hasActiveChat) {
                 LazyColumn(
                     state = listState,
@@ -1963,7 +1996,6 @@ fun LauncherHomeScreen(
                     .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Kompakt Araç Butonları
                 Box(
                     modifier = Modifier
                         .size(28.dp)
@@ -2014,7 +2046,6 @@ fun LauncherHomeScreen(
 
                 Spacer(modifier = Modifier.width(5.dp))
 
-                // İnce ve Uzun Özel Metin Giriş Çubuğu
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -2064,24 +2095,50 @@ fun LauncherHomeScreen(
         }
     }
 
-    // 8. YENİ ÖZEL SEKME (KATEGORİ) OLUŞTURMA PENCERESİ
+    // 8A. YENİ ÖZEL SEKME OLUŞTURMA PENCERESİ (Simge Seçicili)
     if (showAddCategoryDialog) {
         var newTabName by remember { mutableStateOf("") }
+        var selectedIcon by remember { mutableStateOf("📁") }
+
         AlertDialog(
             onDismissRequest = { showAddCategoryDialog = false },
             containerColor = theme.cardBg,
             title = { Text("🗂️ Yeni Sekme Oluştur", color = theme.textPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Oluşturduğunuz sekmeyi silebilirsiniz (uzun basarak). Web kısayolu eklerken bu sekmeyi seçebilirsiniz.",
-                        color = theme.textSecondary,
-                        fontSize = 12.sp
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = newTabName,
                         onValueChange = { newTabName = it },
                         label = { Text("Sekme Adı (Örn: Banka, Alışveriş, Sınav)") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
+                    )
+                    Text("Sekme Simgesi Seçin:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TAB_ICON_PRESETS.forEach { preset ->
+                            val isChosen = selectedIcon == preset
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isChosen) theme.primaryAccent else theme.surfaceBg)
+                                    .border(1.dp, if (isChosen) theme.primaryAccent else theme.borderColor, RoundedCornerShape(10.dp))
+                                    .clickable { selectedIcon = preset },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(preset, fontSize = 18.sp)
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = selectedIcon,
+                        onValueChange = { if (it.length <= 4) selectedIcon = it },
+                        label = { Text("Veya Klavyeden Özel Emoji Girin") },
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
@@ -2090,8 +2147,9 @@ fun LauncherHomeScreen(
             confirmButton = {
                 Button(onClick = {
                     val clean = newTabName.trim()
-                    if (clean.isNotEmpty() && !allCategories.any { it.equals(clean, ignoreCase = true) }) {
-                        saveCustomCategoryList(customCategories + clean)
+                    if (clean.isNotEmpty() && !clean.equals("Tümü", ignoreCase = true) && !categoryTabs.any { it.name.equals(clean, ignoreCase = true) }) {
+                        val added = CategoryTab(clean, selectedIcon.ifBlank { "📁" }, isBuiltIn = false)
+                        saveCategoryTabList(categoryTabs + added)
                         selectedCategory = clean
                         showAddCategoryDialog = false
                         Toast.makeText(context, "\"$clean\" sekmesi oluşturuldu", Toast.LENGTH_SHORT).show()
@@ -2105,6 +2163,126 @@ fun LauncherHomeScreen(
             dismissButton = {
                 TextButton(onClick = { showAddCategoryDialog = false }) {
                     Text("İptal", color = theme.textSecondary)
+                }
+            }
+        )
+    }
+
+    // 8B. SEKME DÜZENLEME / SİMGE DEĞİŞTİRME / YER DEĞİŞTİRME PENCERESİ
+    editingTab?.let { targetTab ->
+        val currentIndex = categoryTabs.indexOfFirst { it.name == targetTab.name }
+        var editedIcon by remember(targetTab) { mutableStateOf(targetTab.icon) }
+
+        AlertDialog(
+            onDismissRequest = { editingTab = null },
+            containerColor = theme.cardBg,
+            title = {
+                Text("${editedIcon.ifBlank { "📁" }} \"${targetTab.name}\" Sekmesi", color = theme.textPrimary)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Sekme Sırasını Değiştir:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                if (currentIndex > 0) {
+                                    val mutable = categoryTabs.toMutableList()
+                                    Collections.swap(mutable, currentIndex, currentIndex - 1)
+                                    saveCategoryTabList(mutable)
+                                    editingTab = mutable[currentIndex - 1]
+                                }
+                            },
+                            enabled = currentIndex > 0,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sola Taşı", fontSize = 12.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                if (currentIndex in 0 until categoryTabs.lastIndex) {
+                                    val mutable = categoryTabs.toMutableList()
+                                    Collections.swap(mutable, currentIndex, currentIndex + 1)
+                                    saveCategoryTabList(mutable)
+                                    editingTab = mutable[currentIndex + 1]
+                                }
+                            },
+                            enabled = currentIndex in 0 until categoryTabs.lastIndex,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Sağa Taşı", fontSize = 12.sp)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, modifier = Modifier.size(16.dp))
+                        }
+                    }
+
+                    HorizontalDivider(color = theme.borderColor)
+
+                    Text("Sekme Simgesi Seçin:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        TAB_ICON_PRESETS.forEach { preset ->
+                            val isChosen = editedIcon == preset
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isChosen) theme.primaryAccent else theme.surfaceBg)
+                                    .border(1.dp, if (isChosen) theme.primaryAccent else theme.borderColor, RoundedCornerShape(10.dp))
+                                    .clickable { editedIcon = preset },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(preset, fontSize = 18.sp)
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = editedIcon,
+                        onValueChange = { if (it.length <= 4) editedIcon = it },
+                        label = { Text("Özel Emoji Simgesi") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
+                    )
+
+                    if (!targetTab.isBuiltIn) {
+                        TextButton(
+                            onClick = {
+                                saveCategoryTabList(categoryTabs.filterNot { it.name == targetTab.name })
+                                if (selectedCategory == targetTab.name) selectedCategory = "Tümü"
+                                editingTab = null
+                                Toast.makeText(context, "\"${targetTab.name}\" sekmesi silindi", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("🗑️ Bu Özel Sekmeyi Sil", color = Color(0xFFEF4444), fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val updated = categoryTabs.map {
+                        if (it.name == targetTab.name) it.copy(icon = editedIcon.trim().ifBlank { "📁" }) else it
+                    }
+                    saveCategoryTabList(updated)
+                    editingTab = null
+                    Toast.makeText(context, "Sekme güncellendi", Toast.LENGTH_SHORT).show()
+                }) {
+                    Text("Kaydet")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingTab = null }) {
+                    Text("Kapat", color = theme.textSecondary)
                 }
             }
         )
@@ -2336,17 +2514,17 @@ fun LauncherHomeScreen(
         }
     }
 
-    // 12. ÖZEL WEB KISAYOLU EKLEME PENCERESİ (Özel Sekmeler Dahil)
+    // 12. ÖZEL WEB KISAYOLU EKLEME PENCERESİ (Tüm Sekmeler Dahil)
     if (showAddWebDialog) {
         var title by remember { mutableStateOf("") }
         var emoji by remember { mutableStateOf("🌐") }
         var url by remember { mutableStateOf("") }
-        val webCategories = remember(customCategories) {
-            listOf("Eğitim", "Kamu", "Araçlar") + customCategories
+        val webCategories = remember(categoryTabs) {
+            categoryTabs.map { it.name }.filterNot { it == "Uygulamalar" }
         }
         var category by remember {
             mutableStateOf(
-                if (selectedCategory in webCategories) selectedCategory else "Araçlar"
+                if (selectedCategory in webCategories) selectedCategory else (webCategories.firstOrNull() ?: "Araçlar")
             )
         }
 
@@ -2382,13 +2560,14 @@ fun LauncherHomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         webCategories.forEach { cat ->
+                            val tabIcon = categoryTabs.find { it.name == cat }?.icon ?: ""
                             Surface(
                                 color = if (category == cat) theme.primaryAccent else theme.surfaceBg,
                                 shape = CircleShape,
                                 modifier = Modifier.clickable { category = cat }
                             ) {
                                 Text(
-                                    text = cat,
+                                    text = "$tabIcon $cat".trim(),
                                     color = if (category == cat) Color.White else theme.textPrimary,
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -2627,7 +2806,7 @@ fun LauncherHomeScreen(
                                     quickChips = loadQuickChips(prefs)
                                     notesList = loadNotes(prefs)
                                     favoriteContacts = loadFavoriteContacts(prefs)
-                                    customCategories = loadCustomCategories(prefs)
+                                    categoryTabs = loadCategoryTabs(prefs)
                                     pinnedPackages = prefs.getStringSet("pinned_apps", emptySet()) ?: emptySet()
                                     Toast.makeText(context, "✅ Yedek başarıyla geri yüklendi", Toast.LENGTH_SHORT).show()
                                 } else {
@@ -2749,20 +2928,53 @@ fun LauncherHomeScreen(
 
 // YARDIMCI FONKSİYONLAR
 
-fun saveCustomCategories(prefs: android.content.SharedPreferences, list: List<String>) {
+fun saveCategoryTabs(prefs: android.content.SharedPreferences, list: List<CategoryTab>) {
     val arr = JSONArray()
-    list.forEach { arr.put(it) }
-    prefs.edit().putString("custom_categories_json", arr.toString()).apply()
+    list.forEach {
+        arr.put(JSONObject().apply {
+            put("name", it.name)
+            put("icon", it.icon)
+            put("isBuiltIn", it.isBuiltIn)
+        })
+    }
+    prefs.edit().putString("category_tabs_v9_json", arr.toString()).apply()
 }
 
-fun loadCustomCategories(prefs: android.content.SharedPreferences): List<String> {
-    val raw = prefs.getString("custom_categories_json", null) ?: return emptyList()
-    return try {
-        val arr = JSONArray(raw)
-        (0 until arr.length()).map { arr.getString(it) }
-    } catch (e: Exception) {
-        emptyList()
+fun loadCategoryTabs(prefs: android.content.SharedPreferences): List<CategoryTab> {
+    val rawV9 = prefs.getString("category_tabs_v9_json", null)
+    if (rawV9 != null) {
+        return try {
+            val arr = JSONArray(rawV9)
+            if (arr.length() == 0) return getDefaultCategoryTabs()
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                CategoryTab(
+                    name = obj.getString("name"),
+                    icon = obj.optString("icon", "📁"),
+                    isBuiltIn = obj.optBoolean("isBuiltIn", false)
+                )
+            }
+        } catch (e: Exception) {
+            getDefaultCategoryTabs()
+        }
     }
+
+    // v8 sürümündeki özel kategorileri otomatik aktar
+    val legacyRaw = prefs.getString("custom_categories_json", null)
+    val base = getDefaultCategoryTabs().toMutableList()
+    if (legacyRaw != null) {
+        try {
+            val legacyArr = JSONArray(legacyRaw)
+            for (i in 0 until legacyArr.length()) {
+                val name = legacyArr.getString(i)
+                if (base.none { it.name.equals(name, ignoreCase = true) }) {
+                    base.add(CategoryTab(name, "📁", isBuiltIn = false))
+                }
+            }
+        } catch (_: Exception) {}
+    }
+    saveCategoryTabs(prefs, base)
+    return base
 }
 
 fun evaluateSimpleMath(expr: String): Double? {
@@ -3009,7 +3221,7 @@ fun exportBackupJson(prefs: android.content.SharedPreferences): String {
         put("quick_chips_json", prefs.getString("quick_chips_json", "[]"))
         put("notes_json", prefs.getString("notes_json", "[]"))
         put("favorite_contacts_json", prefs.getString("favorite_contacts_json", "[]"))
-        put("custom_categories_json", prefs.getString("custom_categories_json", "[]"))
+        put("category_tabs_v9_json", prefs.getString("category_tabs_v9_json", "[]"))
         put("pinned_apps", JSONArray(prefs.getStringSet("pinned_apps", emptySet())?.toList() ?: emptyList<String>()))
     }.toString()
 }
@@ -3025,7 +3237,7 @@ fun importBackupJson(prefs: android.content.SharedPreferences, jsonStr: String):
                 pinnedSet.add(pinnedArr.getString(i))
             }
         }
-        prefs.edit()
+        val editor = prefs.edit()
             .putString("gemini_api_key", obj.optString("gemini_api_key", ""))
             .putString("gemini_model", obj.optString("gemini_model", "gemini-2.5-flash-lite"))
             .putString("gemini_system_prompt", obj.optString("gemini_system_prompt", DEFAULT_SYSTEM_PROMPT))
@@ -3035,10 +3247,16 @@ fun importBackupJson(prefs: android.content.SharedPreferences, jsonStr: String):
             .putString("quick_chips_json", obj.optString("quick_chips_json", "[]"))
             .putString("notes_json", obj.optString("notes_json", "[]"))
             .putString("favorite_contacts_json", obj.optString("favorite_contacts_json", "[]"))
-            .putString("custom_categories_json", obj.optString("custom_categories_json", "[]"))
             .putStringSet("pinned_apps", pinnedSet)
             .putBoolean("defaults_seeded_v2", true)
-            .apply()
+
+        if (obj.has("category_tabs_v9_json")) {
+            editor.putString("category_tabs_v9_json", obj.optString("category_tabs_v9_json", "[]"))
+        } else if (obj.has("custom_categories_json")) {
+            editor.remove("category_tabs_v9_json")
+            editor.putString("custom_categories_json", obj.optString("custom_categories_json", "[]"))
+        }
+        editor.apply()
         true
     } catch (e: Exception) {
         false
