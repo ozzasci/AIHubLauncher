@@ -147,6 +147,12 @@ data class ContactMatch(
     val phoneNumber: String
 )
 
+data class PendingContactAction(
+    val type: String, // "CALL", "WHATSAPP", "SMS"
+    val contactName: String,
+    val messageBody: String = ""
+)
+
 data class AppThemeColors(
     val id: String,
     val name: String,
@@ -263,11 +269,13 @@ val FREE_TIER_MODELS = listOf(
 
 val CATEGORIES = listOf("Tümü", "Uygulamalar", "Eğitim", "Kamu", "Araçlar")
 
+const val DEFAULT_SYSTEM_PROMPT = "Sen kullanıcının Android telefonundaki kişisel başlatıcı asistanısın. Kısa, net, samimi ve Türkçe cevap ver."
+
 fun getDefaultQuickChips(): List<QuickPromptChip> = listOf(
     QuickPromptChip("chip_1", "📝 Sınav Sorusu", "Tarih dersi sınav hazırlığı için bana 3 adet çoktan seçmeli deneme sorusu sor ve cevaplarını en altta ver.", true),
     QuickPromptChip("chip_2", "💱 Güncel Döviz", "Güncel Dolar ve Euro TL kuru nedir? Kısa özetle.", true),
-    QuickPromptChip("chip_3", "📜 Metin Sadeleştir", "Şu metni günümüz Türkçesine sadeleştirerek açıkla: ", false),
-    QuickPromptChip("chip_4", "📚 Konu Özetle", "Şu konuyu kilit noktalarla maddeler halinde özetle: ", false),
+    QuickPromptChip("chip_3", "💬 WhatsApp", "WhatsApp'tan ", false),
+    QuickPromptChip("chip_4", "🗺️ Yol Tarifi", " haritada yol tarifi başlat", false),
     QuickPromptChip("chip_5", "📌 Not Al", "Not al: ", false)
 )
 
@@ -339,6 +347,9 @@ fun LauncherHomeScreen() {
     var selectedThemeId by remember {
         mutableStateOf(prefs.getString("app_theme_id", "ocean") ?: "ocean")
     }
+    var systemPrompt by remember {
+        mutableStateOf(prefs.getString("gemini_system_prompt", DEFAULT_SYSTEM_PROMPT) ?: DEFAULT_SYSTEM_PROMPT)
+    }
     var cityName by remember { mutableStateOf(prefs.getString("weather_city", "Ankara") ?: "Ankara") }
     var autoSpeak by remember { mutableStateOf(prefs.getBoolean("auto_speak", false)) }
     var useWallpaper by remember { mutableStateOf(prefs.getBoolean("use_wallpaper", false)) }
@@ -360,7 +371,7 @@ fun LauncherHomeScreen() {
     var chatInput by remember { mutableStateOf("") }
     var attachedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember { mutableStateOf(false) }
-    var pendingContactSearch by remember { mutableStateOf<String?>(null) }
+    var pendingContactAction by remember { mutableStateOf<PendingContactAction?>(null) }
 
     // Hava Durumu & Saat & Pil
     var currentTime by remember { mutableStateOf("") }
@@ -380,7 +391,7 @@ fun LauncherHomeScreen() {
             } else {
                 add(
                     ChatMessage(
-                        "✨ AI Hub Hazır!\n• Türkçe karakter ve ek destekli rehber araması aktif ('Babamı ara', 'İsmail'i ara')\n• ⚙️ Ayarlar'dan 5 tema rengi seçebilirsin.",
+                        "✨ AI Hub v6 Hazır!\n• WhatsApp & SMS: \"WhatsApp'tan Ahmet'e 'Yoldayım' yaz\" veya \"Ali'ye SMS at: 'Geldim'\"\n• Harita: \"Pursaklar'a yol tarifi başlat\" veya \"Nöbetçi eczane haritada aç\"",
                         isUser = false,
                         isSystem = true
                     )
@@ -494,45 +505,172 @@ fun LauncherHomeScreen() {
         saveChatHistory(prefs, chatMessages)
     }
 
-    // Rehberden Kişiyi Bul ve Arama Ekranına Numarayı Yaz
-    fun findAndDialContact(contactName: String) {
-        val match = findContactByName(context, contactName)
-        if (match != null) {
-            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(match.phoneNumber)}")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            try {
-                context.startActivity(dialIntent)
-                addMessageAndSave(ChatMessage("📞 ${match.name} (${match.phoneNumber}) arama ekranına yazıldı.", isUser = false))
-            } catch (e: Exception) {
-                addMessageAndSave(ChatMessage("⚠️ Arama ekranı açılamadı: ${e.localizedMessage}", isUser = false))
-            }
-        } else {
+    // Rehber İşlemi Yürütücü (Arama, WhatsApp veya SMS)
+    fun executeContactAction(action: PendingContactAction) {
+        val match = findContactByName(context, action.contactName)
+        if (match == null) {
             addMessageAndSave(
                 ChatMessage(
-                    "🔍 Rehberde \"$contactName\" ile eşleşen kayıt bulunamadı. (Telefon Ayarları > Uygulamalar > AI Hub Launcher > İzinler > Kişiler izninin açık olduğundan emin olun.)",
+                    "🔍 Rehberde \"${action.contactName}\" ile eşleşen kayıt bulunamadı. (Ayarlar > Uygulamalar > AI Hub Launcher > İzinler > Kişiler izninin açık olduğundan emin olun.)",
                     isUser = false
                 )
             )
+            return
+        }
+
+        when (action.type) {
+            "CALL" -> {
+                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(match.phoneNumber)}")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                try {
+                    context.startActivity(dialIntent)
+                    addMessageAndSave(ChatMessage("📞 ${match.name} (${match.phoneNumber}) arama ekranına yazıldı.", isUser = false))
+                } catch (e: Exception) {
+                    addMessageAndSave(ChatMessage("⚠️ Arama ekranı açılamadı: ${e.localizedMessage}", isUser = false))
+                }
+            }
+            "WHATSAPP" -> {
+                val intlPhone = formatPhoneForWhatsApp(match.phoneNumber)
+                val encodedText = URLEncoder.encode(action.messageBody, "UTF-8")
+                val waUrl = if (action.messageBody.isNotBlank()) {
+                    "https://api.whatsapp.com/send?phone=$intlPhone&text=$encodedText"
+                } else {
+                    "https://api.whatsapp.com/send?phone=$intlPhone"
+                }
+                try {
+                    val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(waIntent)
+                    val preview = if (action.messageBody.isNotBlank()) ": \"${action.messageBody}\"" else ""
+                    addMessageAndSave(ChatMessage("💬 ${match.name} için WhatsApp sohbeti açıldı$preview", isUser = false))
+                } catch (e: Exception) {
+                    addMessageAndSave(ChatMessage("⚠️ WhatsApp açılamadı: ${e.localizedMessage}", isUser = false))
+                }
+            }
+            "SMS" -> {
+                try {
+                    val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(match.phoneNumber)}")).apply {
+                        if (action.messageBody.isNotBlank()) {
+                            putExtra("sms_body", action.messageBody)
+                        }
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(smsIntent)
+                    val preview = if (action.messageBody.isNotBlank()) ": \"${action.messageBody}\"" else ""
+                    addMessageAndSave(ChatMessage("✉️ ${match.name} (${match.phoneNumber}) için SMS ekranı açıldı$preview", isUser = false))
+                } catch (e: Exception) {
+                    addMessageAndSave(ChatMessage("⚠️ SMS uygulaması açılamadı: ${e.localizedMessage}", isUser = false))
+                }
+            }
         }
     }
 
     val contactsPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val nameToSearch = pendingContactSearch
-        pendingContactSearch = null
-        if (granted && !nameToSearch.isNullOrBlank()) {
-            findAndDialContact(nameToSearch)
+        val pending = pendingContactAction
+        pendingContactAction = null
+        if (granted && pending != null) {
+            executeContactAction(pending)
         } else {
             addMessageAndSave(ChatMessage("⚠️ Kişiyi rehberden bulabilmem için Rehber (Kişiler) izni vermelisiniz.", isUser = false))
         }
     }
 
+    fun requestContactAction(action: PendingContactAction) {
+        val hasPerm = ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+        if (hasPerm) {
+            executeContactAction(action)
+        } else {
+            pendingContactAction = action
+            contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
+        }
+    }
+
+    // Yerel Cihaz Komutları İşleyicisi (WhatsApp, SMS, Harita, Arama, Alarm, Zamanlayıcı)
     fun tryExecuteDeviceCommand(query: String): Boolean {
         val lower = query.lowercase(Locale("tr")).trim()
 
-        // 1. Zamanlayıcı
+        // 1. WhatsApp Hızlı Mesaj ("WhatsApp'tan Ahmet'e 'Yoldayım' yaz", "WhatsApp Ali'ye Selam gönder")
+        if (lower.startsWith("whatsapp") || lower.startsWith("vatsap")) {
+            val withoutPrefix = query
+                .replace(Regex("(?i)^(whatsapp|vatsap)(['’]?(tan|ten|dan|den|ta|te|da|de))?\\s*"), "")
+                .trim()
+
+            // Kişi adı ve mesaj gövdesini ayır ("Ahmet'e 'Yoldayım' yaz" veya "Ahmet'e: Yoldayım")
+            val targetRegex = Regex("^(.+?)(?:['’]?(?:e|a|ye|ya))\\s*[:\\-]?\\s*(.+)$", RegexOption.IGNORE_CASE)
+            val match = targetRegex.find(withoutPrefix)
+            if (match != null) {
+                val rawName = match.groupValues[1]
+                    .replace(Regex("(?i)\\s+(bey|hanım|abi|abla|hocam)$"), "")
+                    .trim()
+                val rawMsg = match.groupValues[2]
+                    .replace(Regex("(?i)\\s+(yaz|gönder|yolla|ilet|mesaj\\s+at|mesajı\\s+gönder)$"), "")
+                    .trim()
+                    .trim('\'', '"', '“', '”', '‘', '’')
+                    .trim()
+
+                if (rawName.isNotEmpty()) {
+                    requestContactAction(PendingContactAction("WHATSAPP", rawName, rawMsg))
+                    return true
+                }
+            }
+        }
+
+        // 2. SMS Hızlı Mesaj ("Ali'ye SMS at: 'Geldim'", "Ahmet'e mesaj at Yoldayım")
+        if (lower.contains("sms at") || lower.contains("sms gönder") || lower.contains("mesaj at") || lower.contains("mesaj gönder")) {
+            val smsRegex = Regex("^(.+?)(?:['’]?(?:e|a|ye|ya))\\s+(?:sms|mesaj)\\s+(?:at|gönder|yolla)\\s*[:\\-]?\\s*(.*)$", RegexOption.IGNORE_CASE)
+            val match = smsRegex.find(query.trim())
+            if (match != null) {
+                val rawName = match.groupValues[1]
+                    .replace(Regex("(?i)\\s+(bey|hanım|abi|abla|hocam)$"), "")
+                    .trim()
+                val rawMsg = match.groupValues[2]
+                    .trim()
+                    .trim('\'', '"', '“', '”', '‘', '’')
+                    .trim()
+
+                if (rawName.isNotEmpty()) {
+                    requestContactAction(PendingContactAction("SMS", rawName, rawMsg))
+                    return true
+                }
+            }
+        }
+
+        // 3. Google Haritalar Yol Tarifi & Yer Arama ("Pursaklar'a yol tarifi başlat", "Nöbetçi eczane haritada aç")
+        if (lower.contains("yol tarifi") || lower.contains("rota çiz") || lower.contains("navigasyon") || lower.contains("haritada aç") || lower.contains("haritada ara") || lower.contains("haritada göster")) {
+            val destination = query
+                .replace(Regex("(?i)(yol\\s+tarifi(\\s+başlat|\\s+ver|\\s+al)?|rota\\s+çiz|navigasyon(\\s+başlat)?|haritada\\s+(aç|ara|göster))"), "")
+                .replace(Regex("[’']?(e|a|ye|ya|ne|na)$", RegexOption.IGNORE_CASE), "")
+                .trim()
+
+            if (destination.isNotEmpty()) {
+                val isNav = lower.contains("yol tarifi") || lower.contains("rota") || lower.contains("navigasyon")
+                val mapUri = if (isNav) {
+                    Uri.parse("google.navigation:q=${Uri.encode(destination)}")
+                } else {
+                    Uri.parse("geo:0,0?q=${Uri.encode(destination)}")
+                }
+                return try {
+                    val mapIntent = Intent(Intent.ACTION_VIEW, mapUri).apply {
+                        setPackage("com.google.android.apps.maps")
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(mapIntent)
+                    addMessageAndSave(ChatMessage("🗺️ \"$destination\" için Google Haritalar başlatıldı.", isUser = false))
+                    true
+                } catch (e: Exception) {
+                    val webMapUrl = "https://www.google.com/maps/search/?api=1&query=${URLEncoder.encode(destination, "UTF-8")}"
+                    openWebUrl(webMapUrl)
+                    addMessageAndSave(ChatMessage("🗺️ \"$destination\" haritada açılıyor...", isUser = false))
+                    true
+                }
+            }
+        }
+
+        // 4. Zamanlayıcı ("15 dakika zamanlayıcı kur", "10 dk sayaç")
         if (lower.contains("zamanlayıcı") || lower.contains("sayaç") || lower.contains("geri sayım")) {
             val numMatch = Regex("(\\d+)").find(lower)
             val value = numMatch?.groupValues?.get(1)?.toIntOrNull()
@@ -564,7 +702,7 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 2. Alarm Kurma
+        // 5. Alarm Kurma ("08:30 alarm kur", "saat 8.30'a alarm kur")
         if (lower.contains("alarm")) {
             val timeMatch = Regex("(\\d{1,2})[:.\\s](\\d{2})").find(lower)
             val hourOnlyMatch = Regex("(?:saat\\s+)?(\\d{1,2})").find(lower)
@@ -602,7 +740,7 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 3. Telefon Araması ("0555... ara", "Ahmet'i ara", "Babamı ara", "Mehmet Bey'i ara")
+        // 6. Telefon Araması ("0555... ara", "Ahmet'i ara", "Babamı ara")
         if (lower.endsWith(" ara") || lower.contains(" numarasını ara")) {
             val digits = query.replace(Regex("[^0-9+]"), "")
             if (digits.length >= 3) {
@@ -625,17 +763,7 @@ fun LauncherHomeScreen() {
                     .trim()
 
                 if (cleanedName.isNotEmpty()) {
-                    val hasContactsPerm = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.READ_CONTACTS
-                    ) == PackageManager.PERMISSION_GRANTED
-
-                    if (hasContactsPerm) {
-                        findAndDialContact(cleanedName)
-                    } else {
-                        pendingContactSearch = cleanedName
-                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
-                    }
+                    requestContactAction(PendingContactAction("CALL", cleanedName))
                     return true
                 }
             }
@@ -723,6 +851,7 @@ fun LauncherHomeScreen() {
             val reply = callGeminiApiMultimodal(
                 apiKey = apiKey,
                 model = selectedModel,
+                systemInstructionText = systemPrompt,
                 history = chatMessages.toList(),
                 imageBitmap = currentImage,
                 useGoogleSearch = enableWebSearch && currentImage == null
@@ -784,7 +913,7 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // ANA EKRAN KAPSAYICISI (Tema Renkleri ve Duvar Kağıdı Destekli)
+    // ANA EKRAN KAPSAYICISI
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -824,7 +953,6 @@ fun LauncherHomeScreen() {
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Üst Satır: Sol Tarafta Saat & Tarih, Sağ Tarafta Hava Durumu ve Batarya Göstergesi
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -850,7 +978,6 @@ fun LauncherHomeScreen() {
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Hava Durumu Hapı
                         Surface(
                             color = theme.surfaceBg,
                             shape = CircleShape,
@@ -867,7 +994,6 @@ fun LauncherHomeScreen() {
                             )
                         }
 
-                        // Batarya Hapı
                         Surface(
                             color = theme.surfaceBg,
                             shape = CircleShape,
@@ -901,7 +1027,6 @@ fun LauncherHomeScreen() {
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 1. El Feneri
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -920,7 +1045,6 @@ fun LauncherHomeScreen() {
                         )
                     }
 
-                    // 2. Wi-Fi
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -945,7 +1069,6 @@ fun LauncherHomeScreen() {
                         )
                     }
 
-                    // 3. Notlarım (Rozetli)
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -977,7 +1100,6 @@ fun LauncherHomeScreen() {
                         }
                     }
 
-                    // 4. Uygulamalar Çekmecesi
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -996,7 +1118,6 @@ fun LauncherHomeScreen() {
                         )
                     }
 
-                    // 5. Sohbeti Temizle
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1019,7 +1140,6 @@ fun LauncherHomeScreen() {
                         )
                     }
 
-                    // 6. Ayarlar & Tema
                     Box(
                         modifier = Modifier
                             .weight(1f)
@@ -1460,7 +1580,7 @@ fun LauncherHomeScreen() {
                 OutlinedTextField(
                     value = chatInput,
                     onValueChange = { chatInput = it },
-                    placeholder = { Text("Sor, kişi ara veya alarm kur...", color = theme.textSecondary, fontSize = 13.sp) },
+                    placeholder = { Text("Sor, WhatsApp yaz, yol tarifi al...", color = theme.textSecondary, fontSize = 13.sp) },
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                     singleLine = true,
@@ -1744,10 +1864,11 @@ fun LauncherHomeScreen() {
         )
     }
 
-    // 10. AYARLAR PENCERESİ (Tema Renk Seçici, Canlı Arama, Yedekleme & Hızlı Butonlar)
+    // 10. AYARLAR PENCERESİ (Tema, Sistem Talimatı, Canlı Arama, Yedekleme & Hızlı Butonlar)
     if (showSettingsDialog) {
         var tempKey by remember { mutableStateOf(apiKey) }
         var tempModel by remember { mutableStateOf(selectedModel) }
+        var tempSystemPrompt by remember { mutableStateOf(systemPrompt) }
         var tempThemeId by remember { mutableStateOf(selectedThemeId) }
         var tempCity by remember { mutableStateOf(cityName) }
         var tempAutoSpeak by remember { mutableStateOf(autoSpeak) }
@@ -1765,7 +1886,7 @@ fun LauncherHomeScreen() {
             text = {
                 Column(
                     modifier = Modifier
-                        .heightIn(max = 450.dp)
+                        .heightIn(max = 460.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -1820,6 +1941,14 @@ fun LauncherHomeScreen() {
                         onValueChange = { tempCity = it },
                         label = { Text("Hava Durumu Şehri (Örn: Ankara, Trabzon)") },
                         singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
+                    )
+
+                    OutlinedTextField(
+                        value = tempSystemPrompt,
+                        onValueChange = { tempSystemPrompt = it },
+                        label = { Text("🧠 Gemini Sistem Talimatı (Persona)") },
+                        maxLines = 3,
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
 
@@ -1891,6 +2020,8 @@ fun LauncherHomeScreen() {
                                     tempKey = apiKey
                                     selectedModel = prefs.getString("gemini_model", "gemini-2.5-flash-lite") ?: "gemini-2.5-flash-lite"
                                     tempModel = selectedModel
+                                    systemPrompt = prefs.getString("gemini_system_prompt", DEFAULT_SYSTEM_PROMPT) ?: DEFAULT_SYSTEM_PROMPT
+                                    tempSystemPrompt = systemPrompt
                                     cityName = prefs.getString("weather_city", "Ankara") ?: "Ankara"
                                     tempCity = cityName
                                     webShortcuts = loadWebShortcuts(prefs)
@@ -1980,6 +2111,7 @@ fun LauncherHomeScreen() {
                 Button(onClick = {
                     apiKey = tempKey.trim()
                     selectedModel = tempModel.trim()
+                    systemPrompt = tempSystemPrompt.trim().ifBlank { DEFAULT_SYSTEM_PROMPT }
                     selectedThemeId = tempThemeId
                     cityName = tempCity.trim().ifBlank { "Ankara" }
                     autoSpeak = tempAutoSpeak
@@ -1988,6 +2120,7 @@ fun LauncherHomeScreen() {
                     prefs.edit()
                         .putString("gemini_api_key", apiKey)
                         .putString("gemini_model", selectedModel)
+                        .putString("gemini_system_prompt", systemPrompt)
                         .putString("app_theme_id", selectedThemeId)
                         .putString("weather_city", cityName)
                         .putBoolean("auto_speak", autoSpeak)
@@ -2010,6 +2143,18 @@ fun LauncherHomeScreen() {
 }
 
 // YARDIMCI FONKSİYONLAR
+
+fun formatPhoneForWhatsApp(rawPhone: String): String {
+    var digits = rawPhone.replace(Regex("[^0-9]"), "")
+    if (digits.startsWith("00")) {
+        digits = digits.substring(2)
+    } else if (digits.startsWith("0") && digits.length == 11) {
+        digits = "90" + digits.substring(1)
+    } else if (digits.length == 10 && digits.startsWith("5")) {
+        digits = "90$digits"
+    }
+    return digits
+}
 
 fun normalizeTurkishForSearch(input: String): String {
     return input
@@ -2054,16 +2199,13 @@ fun findContactByName(context: Context, queryName: String): ContactMatch? {
             }
         }
 
-        // 1. Öncelik: Tam eşleşme (Türkçe küçük harf)
         allMatches.firstOrNull { it.name.lowercase(trLocale) == rawLower }?.let { return it }
 
-        // 2. Öncelik: İsim tam olarak aranan kelimeyle başlıyorsa ("Ahmet" -> "Ahmet Yılmaz")
         allMatches.firstOrNull {
             val n = normalizeTurkishForSearch(it.name)
             n == normQuery || (normStem.length >= 3 && n == normStem) || n.startsWith("$normQuery ")
         }?.let { return it }
 
-        // 3. Öncelik: İçinde geçiyorsa ("Yılmaz" -> "Ahmet Yılmaz")
         allMatches.firstOrNull {
             val n = normalizeTurkishForSearch(it.name)
             n.contains(normQuery) || (normStem.length >= 3 && n.contains(normStem))
@@ -2078,6 +2220,7 @@ fun exportBackupJson(prefs: android.content.SharedPreferences): String {
         put("aihub_backup_v1", true)
         put("gemini_api_key", prefs.getString("gemini_api_key", ""))
         put("gemini_model", prefs.getString("gemini_model", "gemini-2.5-flash-lite"))
+        put("gemini_system_prompt", prefs.getString("gemini_system_prompt", DEFAULT_SYSTEM_PROMPT))
         put("app_theme_id", prefs.getString("app_theme_id", "ocean"))
         put("weather_city", prefs.getString("weather_city", "Ankara"))
         put("web_shortcuts_json", prefs.getString("web_shortcuts_json", "[]"))
@@ -2101,6 +2244,7 @@ fun importBackupJson(prefs: android.content.SharedPreferences, jsonStr: String):
         prefs.edit()
             .putString("gemini_api_key", obj.optString("gemini_api_key", ""))
             .putString("gemini_model", obj.optString("gemini_model", "gemini-2.5-flash-lite"))
+            .putString("gemini_system_prompt", obj.optString("gemini_system_prompt", DEFAULT_SYSTEM_PROMPT))
             .putString("app_theme_id", obj.optString("app_theme_id", "ocean"))
             .putString("weather_city", obj.optString("weather_city", "Ankara"))
             .putString("web_shortcuts_json", obj.optString("web_shortcuts_json", "[]"))
@@ -2316,6 +2460,7 @@ suspend fun loadInstalledApps(context: Context): List<AppInfo> = withContext(Dis
 suspend fun callGeminiApiMultimodal(
     apiKey: String,
     model: String,
+    systemInstructionText: String,
     history: List<ChatMessage>,
     imageBitmap: Bitmap?,
     useGoogleSearch: Boolean
@@ -2355,7 +2500,7 @@ suspend fun callGeminiApiMultimodal(
 
         val requestBody = JSONObject().apply {
             put("systemInstruction", JSONObject().apply {
-                put("parts", JSONArray().put(JSONObject().put("text", "Sen kullanıcının Android telefonundaki kişisel başlatıcı asistanısın. Kısa, net, samimi ve Türkçe cevap ver.")))
+                put("parts", JSONArray().put(JSONObject().put("text", systemInstructionText)))
             })
             put("contents", contentsArray)
             if (useGoogleSearch) {
