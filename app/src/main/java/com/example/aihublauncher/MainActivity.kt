@@ -121,6 +121,11 @@ data class AppInfo(
     val icon: Drawable
 )
 
+data class PinnedAppEntry(
+    val packageName: String,
+    val category: String = "Uygulamalar"
+)
+
 data class CategoryTab(
     val name: String,
     val icon: String,
@@ -429,9 +434,7 @@ fun LauncherHomeScreen(
 
     // Durum Değişkenleri
     var allApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
-    var pinnedPackages by remember {
-        mutableStateOf(prefs.getStringSet("pinned_apps", emptySet()) ?: emptySet())
-    }
+    var pinnedAppEntries by remember { mutableStateOf(loadPinnedAppEntries(prefs)) }
     var webShortcuts by remember { mutableStateOf(loadWebShortcuts(prefs)) }
     var quickChips by remember { mutableStateOf(loadQuickChips(prefs)) }
     var notesList by remember { mutableStateOf(loadNotes(prefs)) }
@@ -480,6 +483,7 @@ fun LauncherHomeScreen(
     var showAddWebDialog by remember { mutableStateOf(false) }
     var showAddCategoryDialog by remember { mutableStateOf(false) }
     var editingTab by remember { mutableStateOf<CategoryTab?>(null) }
+    var appCategoryPickerTarget by remember { mutableStateOf<AppInfo?>(null) }
     var showNotesDialog by remember { mutableStateOf(false) }
     var showAddFavContactDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -536,12 +540,18 @@ fun LauncherHomeScreen(
         weatherText = fetchWeatherInfo(cityName)
     }
 
-    val pinnedApps = remember(allApps, pinnedPackages) {
-        allApps.filter { pinnedPackages.contains(it.packageName) }
-    }
-
-    val displayedApps = remember(pinnedApps, selectedCategory) {
-        if (selectedCategory == "Tümü" || selectedCategory == "Uygulamalar") pinnedApps else emptyList()
+    // Seçili sekmeye göre filtrelenmiş sabit uygulamalar
+    val displayedApps = remember(allApps, pinnedAppEntries, selectedCategory) {
+        val appMap = allApps.associateBy { it.packageName }
+        pinnedAppEntries.mapNotNull { entry ->
+            val app = appMap[entry.packageName] ?: return@mapNotNull null
+            val matches = when (selectedCategory) {
+                "Tümü" -> true
+                "Uygulamalar" -> true
+                else -> entry.category.equals(selectedCategory, ignoreCase = true)
+            }
+            if (matches) app else null
+        }
     }
 
     val displayedWebShortcuts = remember(webShortcuts, selectedCategory) {
@@ -597,11 +607,18 @@ fun LauncherHomeScreen(
         }
     }
 
-    fun togglePinApp(packageName: String) {
-        val updated = pinnedPackages.toMutableSet()
-        if (updated.contains(packageName)) updated.remove(packageName) else updated.add(packageName)
-        pinnedPackages = updated
-        prefs.edit().putStringSet("pinned_apps", updated).apply()
+    fun savePinnedAppList(list: List<PinnedAppEntry>) {
+        pinnedAppEntries = list
+        savePinnedAppEntries(prefs, list)
+    }
+
+    fun assignAppToCategory(packageName: String, targetCategory: String) {
+        val filtered = pinnedAppEntries.filterNot { it.packageName == packageName }
+        savePinnedAppList(filtered + PinnedAppEntry(packageName, targetCategory))
+    }
+
+    fun unpinApp(packageName: String) {
+        savePinnedAppList(pinnedAppEntries.filterNot { it.packageName == packageName })
     }
 
     fun saveWebShortcutList(list: List<WebShortcut>) {
@@ -1457,7 +1474,7 @@ fun LauncherHomeScreen(
                     }
                 }
 
-                // + Kişi Ekle / Yönet Butonu (10 kişiye kadar)
+                // + Kişi Ekle / Yönet Butonu
                 Surface(
                     color = theme.surfaceBg,
                     shape = CircleShape,
@@ -1539,7 +1556,7 @@ fun LauncherHomeScreen(
 
             HorizontalDivider(color = theme.borderColor)
 
-            // 3. SABİTLENMİŞ UYGULAMALAR VE SİMGELİ / SIRALANABİLİR SEKMELİ WEB KISAYOLLARI
+            // 3. SABİTLENMİŞ UYGULAMALAR VE WEB KISAYOLLARI (HER SEKMEDE HEM UYGULAMA HEM WEB)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1602,7 +1619,7 @@ fun LauncherHomeScreen(
                     }
                 }
 
-                // Kategori Sekmeleri (Tümü sabit + Simgeli & Uzun Basınca Sıralanabilir/Düzenlenebilir Sekmeler)
+                // Kategori Sekmeleri
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1611,7 +1628,6 @@ fun LauncherHomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Sabit "Tümü" Sekmesi
                     val isAllSelected = selectedCategory == "Tümü"
                     Surface(
                         color = if (isAllSelected) theme.primaryAccent else theme.surfaceBg,
@@ -1629,7 +1645,6 @@ fun LauncherHomeScreen(
                         )
                     }
 
-                    // Kullanıcının Sıralayabileceği ve Simgesini Değiştirebileceği Sekmeler
                     categoryTabs.forEach { tab ->
                         val isSelected = selectedCategory == tab.name
                         Surface(
@@ -1677,8 +1692,7 @@ fun LauncherHomeScreen(
                             Icon(Icons.Default.Add, contentDescription = null, tint = theme.primaryAccent)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                if (selectedCategory == "Uygulamalar") "Henüz sabitlenmiş uygulama yok (+ Uygulama)"
-                                else "\"$selectedCategory\" sekmesinde kısayol yok (+ Web)",
+                                "\"$selectedCategory\" sekmesi boş (+ Uygulama veya + Web ile ekleyin)",
                                 color = theme.textSecondary,
                                 fontSize = 12.sp
                             )
@@ -1704,10 +1718,7 @@ fun LauncherHomeScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .combinedClickable(
                                         onClick = { launchApp(app.packageName) },
-                                        onLongClick = {
-                                            togglePinApp(app.packageName)
-                                            Toast.makeText(context, "${app.label} kaldırıldı", Toast.LENGTH_SHORT).show()
-                                        }
+                                        onLongClick = { appCategoryPickerTarget = app }
                                     )
                                     .padding(2.dp)
                             ) {
@@ -1988,7 +1999,7 @@ fun LauncherHomeScreen(
                 }
             }
 
-            // 7. DAHA İNCE (DAR) VE UZUN MESAJ YAZMA ÇUBUĞU
+            // 7. İNCE VE UZUN MESAJ YAZMA ÇUBUĞU
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2288,6 +2299,80 @@ fun LauncherHomeScreen(
         )
     }
 
+    // 8C. UYGULAMA SEKME SEÇİM / TAŞIMA / KALDIRMA PENCERESİ
+    appCategoryPickerTarget?.let { targetApp ->
+        val existingEntry = pinnedAppEntries.find { it.packageName == targetApp.packageName }
+        AlertDialog(
+            onDismissRequest = { appCategoryPickerTarget = null },
+            containerColor = theme.cardBg,
+            title = { Text("📱 ${targetApp.label}", color = theme.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (existingEntry != null) "Şu anki sekmesi: ${existingEntry.category}\nTaşımak istediğiniz sekmeyi seçin:"
+                        else "Bu uygulamayı hangi sekmeye eklemek istersiniz?",
+                        color = theme.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 260.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        categoryTabs.forEach { tab ->
+                            val isCurrent = existingEntry?.category.equals(tab.name, ignoreCase = true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(if (isCurrent) theme.primaryAccent.copy(alpha = 0.22f) else theme.surfaceBg)
+                                    .border(1.dp, if (isCurrent) theme.primaryAccent else theme.borderColor, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        assignAppToCategory(targetApp.packageName, tab.name)
+                                        appCategoryPickerTarget = null
+                                        Toast.makeText(context, "${targetApp.label} → ${tab.name} sekmesine eklendi", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(tab.icon, fontSize = 16.sp)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = tab.name,
+                                    color = theme.textPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isCurrent) {
+                                    Text("✔ Seçili", color = theme.primaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    if (existingEntry != null) {
+                        TextButton(
+                            onClick = {
+                                unpinApp(targetApp.packageName)
+                                appCategoryPickerTarget = null
+                                Toast.makeText(context, "${targetApp.label} ana ekrandan kaldırıldı", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("🗑️ Ana Ekrandan Kaldır", color = Color(0xFFEF4444), fontSize = 12.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { appCategoryPickerTarget = null }) {
+                    Text("Kapat", color = theme.primaryAccent)
+                }
+            }
+        )
+    }
+
     // 9. SIK KULLANILAN KİŞİLER YÖNETİM PENCERESİ (10 KİŞİ)
     if (showAddFavContactDialog) {
         AlertDialog(
@@ -2421,7 +2506,7 @@ fun LauncherHomeScreen(
         )
     }
 
-    // 11. TÜM UYGULAMALAR ÇEKMECESİ
+    // 11. TÜM UYGULAMALAR ÇEKMECESİ (Sekmeye Atama Destekli)
     if (showAppDrawer) {
         ModalBottomSheet(
             onDismissRequest = {
@@ -2442,7 +2527,7 @@ fun LauncherHomeScreen(
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    "Ana ekrana sabitlemek için ★ simgesine, açmak için uygulamaya dokun.",
+                    "Bir sekmeye eklemek veya taşımak için ★ simgesine, açmak için uygulamaya dokun.",
                     color = theme.textSecondary,
                     fontSize = 12.sp
                 )
@@ -2473,7 +2558,8 @@ fun LauncherHomeScreen(
 
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filteredApps) { app ->
-                        val isPinned = pinnedPackages.contains(app.packageName)
+                        val pinnedEntry = pinnedAppEntries.find { it.packageName == app.packageName }
+                        val isPinned = pinnedEntry != null
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2494,16 +2580,32 @@ fun LauncherHomeScreen(
                                     .clip(RoundedCornerShape(10.dp))
                             )
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text(
-                                text = app.label,
-                                color = theme.textPrimary,
-                                fontSize = 15.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            IconButton(onClick = { togglePinApp(app.packageName) }) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = app.label,
+                                    color = theme.textPrimary,
+                                    fontSize = 15.sp
+                                )
+                                if (pinnedEntry != null) {
+                                    Text(
+                                        text = "📌 ${pinnedEntry.category}",
+                                        color = theme.primaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            IconButton(onClick = {
+                                if (!isPinned && selectedCategory != "Tümü" && selectedCategory != "Uygulamalar") {
+                                    assignAppToCategory(app.packageName, selectedCategory)
+                                    Toast.makeText(context, "${app.label} → $selectedCategory sekmesine eklendi", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    appCategoryPickerTarget = app
+                                }
+                            }) {
                                 Icon(
                                     imageVector = if (isPinned) Icons.Filled.Star else Icons.Outlined.StarBorder,
-                                    contentDescription = "Sabitle",
+                                    contentDescription = "Sekmeye Sabitle",
                                     tint = if (isPinned) Color(0xFFF59E0B) else theme.textSecondary
                                 )
                             }
@@ -2520,7 +2622,7 @@ fun LauncherHomeScreen(
         var emoji by remember { mutableStateOf("🌐") }
         var url by remember { mutableStateOf("") }
         val webCategories = remember(categoryTabs) {
-            categoryTabs.map { it.name }.filterNot { it == "Uygulamalar" }
+            categoryTabs.map { it.name }
         }
         var category by remember {
             mutableStateOf(
@@ -2807,7 +2909,7 @@ fun LauncherHomeScreen(
                                     notesList = loadNotes(prefs)
                                     favoriteContacts = loadFavoriteContacts(prefs)
                                     categoryTabs = loadCategoryTabs(prefs)
-                                    pinnedPackages = prefs.getStringSet("pinned_apps", emptySet()) ?: emptySet()
+                                    pinnedAppEntries = loadPinnedAppEntries(prefs)
                                     Toast.makeText(context, "✅ Yedek başarıyla geri yüklendi", Toast.LENGTH_SHORT).show()
                                 } else {
                                     Toast.makeText(context, "Panoda geçerli bir AI Hub yedeği bulunamadı", Toast.LENGTH_SHORT).show()
@@ -2928,6 +3030,43 @@ fun LauncherHomeScreen(
 
 // YARDIMCI FONKSİYONLAR
 
+fun savePinnedAppEntries(prefs: android.content.SharedPreferences, list: List<PinnedAppEntry>) {
+    val arr = JSONArray()
+    list.forEach {
+        arr.put(JSONObject().apply {
+            put("packageName", it.packageName)
+            put("category", it.category)
+        })
+    }
+    prefs.edit().putString("pinned_apps_v10_json", arr.toString()).apply()
+}
+
+fun loadPinnedAppEntries(prefs: android.content.SharedPreferences): List<PinnedAppEntry> {
+    val rawV10 = prefs.getString("pinned_apps_v10_json", null)
+    if (rawV10 != null) {
+        return try {
+            val arr = JSONArray(rawV10)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                PinnedAppEntry(
+                    packageName = obj.getString("packageName"),
+                    category = obj.optString("category", "Uygulamalar")
+                )
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    // Eski sürümlerde sabitlenen uygulamaları otomatik olarak "Uygulamalar" sekmesine aktar
+    val legacySet = prefs.getStringSet("pinned_apps", emptySet()) ?: emptySet()
+    val migrated = legacySet.map { PinnedAppEntry(it, "Uygulamalar") }
+    if (migrated.isNotEmpty()) {
+        savePinnedAppEntries(prefs, migrated)
+    }
+    return migrated
+}
+
 fun saveCategoryTabs(prefs: android.content.SharedPreferences, list: List<CategoryTab>) {
     val arr = JSONArray()
     list.forEach {
@@ -2959,7 +3098,6 @@ fun loadCategoryTabs(prefs: android.content.SharedPreferences): List<CategoryTab
         }
     }
 
-    // v8 sürümündeki özel kategorileri otomatik aktar
     val legacyRaw = prefs.getString("custom_categories_json", null)
     val base = getDefaultCategoryTabs().toMutableList()
     if (legacyRaw != null) {
@@ -3222,7 +3360,7 @@ fun exportBackupJson(prefs: android.content.SharedPreferences): String {
         put("notes_json", prefs.getString("notes_json", "[]"))
         put("favorite_contacts_json", prefs.getString("favorite_contacts_json", "[]"))
         put("category_tabs_v9_json", prefs.getString("category_tabs_v9_json", "[]"))
-        put("pinned_apps", JSONArray(prefs.getStringSet("pinned_apps", emptySet())?.toList() ?: emptyList<String>()))
+        put("pinned_apps_v10_json", prefs.getString("pinned_apps_v10_json", "[]"))
     }.toString()
 }
 
@@ -3230,13 +3368,6 @@ fun importBackupJson(prefs: android.content.SharedPreferences, jsonStr: String):
     return try {
         val obj = JSONObject(jsonStr)
         if (!obj.optBoolean("aihub_backup_v1", false)) return false
-        val pinnedArr = obj.optJSONArray("pinned_apps")
-        val pinnedSet = mutableSetOf<String>()
-        if (pinnedArr != null) {
-            for (i in 0 until pinnedArr.length()) {
-                pinnedSet.add(pinnedArr.getString(i))
-            }
-        }
         val editor = prefs.edit()
             .putString("gemini_api_key", obj.optString("gemini_api_key", ""))
             .putString("gemini_model", obj.optString("gemini_model", "gemini-2.5-flash-lite"))
@@ -3247,8 +3378,21 @@ fun importBackupJson(prefs: android.content.SharedPreferences, jsonStr: String):
             .putString("quick_chips_json", obj.optString("quick_chips_json", "[]"))
             .putString("notes_json", obj.optString("notes_json", "[]"))
             .putString("favorite_contacts_json", obj.optString("favorite_contacts_json", "[]"))
-            .putStringSet("pinned_apps", pinnedSet)
             .putBoolean("defaults_seeded_v2", true)
+
+        if (obj.has("pinned_apps_v10_json")) {
+            editor.putString("pinned_apps_v10_json", obj.optString("pinned_apps_v10_json", "[]"))
+        } else if (obj.has("pinned_apps")) {
+            val pinnedArr = obj.optJSONArray("pinned_apps")
+            val pinnedSet = mutableSetOf<String>()
+            if (pinnedArr != null) {
+                for (i in 0 until pinnedArr.length()) {
+                    pinnedSet.add(pinnedArr.getString(i))
+                }
+            }
+            editor.remove("pinned_apps_v10_json")
+            editor.putStringSet("pinned_apps", pinnedSet)
+        }
 
         if (obj.has("category_tabs_v9_json")) {
             editor.putString("category_tabs_v9_json", obj.optString("category_tabs_v9_json", "[]"))
