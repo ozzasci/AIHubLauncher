@@ -1,15 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Koyu Lacivert Yuvarlak Arka Plan -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M0,0h108v108h-108z" />
+
+    <!-- İç Halka Vurgusu -->
     <path
         android:fillColor="#1E3A8A"
-        android:pathData="M24,0 L84,0 A24,24 0 0,1 108,24 L108,84 A24,24 0 0,1 84,108 L24,108 A24,24 0 0,1 0,84 L0,24 A24,24 0 0,1 24,0 Z" />
+        android:pathData="M54,14A40,40 0 1,1 54,94A40,40 0 1,1 54,14Z" />
+
+    <!-- Parlak Mavi AI Çekirdek Yıldızı -->
     <path
-        android:fillColor="#3B82F6"
-        android:pathData="M54,18 L63,45 L90,54 L63,63 L54,90 L45,63 L18,54 L45,45 Z" />
+        android:fillColor="#38BDF8"
+        android:pathData="M54,24C55.5,41 67,52.5 84,54C67,55.5 55.5,67 54,84C52.5,67 41,55.5 24,54C41,52.5 52.5,41 54,24Z" />
+
+    <!-- Merkez Beyaz Parıltı -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M54,28 L60,48 L80,54 L60,60 L54,80 L48,60 L28,54 L48,48 Z" />
+        android:pathData="M54,42C54.8,49.5 58.5,53.2 66,54C58.5,54.8 54.8,58.5 54,66C53.2,58.5 49.5,54.8 42,54C49.5,53.2 53.2,49.5 54,42Z" />
 </vector>
