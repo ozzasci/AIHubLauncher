@@ -11,13 +11,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.graphics.pdf.PdfRenderer
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.ContactsContract
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.speech.tts.TextToSpeech
@@ -57,6 +60,7 @@ import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -64,6 +68,8 @@ import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Share
@@ -99,6 +105,7 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import java.text.DecimalFormat
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -126,7 +133,8 @@ data class ChatMessage(
     val text: String,
     val isUser: Boolean,
     val isSystem: Boolean = false,
-    val hasImage: Boolean = false
+    val hasImage: Boolean = false,
+    val attachmentName: String? = null
 )
 
 data class ModelOption(
@@ -147,10 +155,29 @@ data class ContactMatch(
     val phoneNumber: String
 )
 
+data class FavoriteContact(
+    val id: String,
+    val name: String,
+    val phoneNumber: String
+)
+
 data class PendingContactAction(
     val type: String, // "CALL", "WHATSAPP", "SMS"
     val contactName: String,
     val messageBody: String = ""
+)
+
+data class WordEntry(
+    val lang: String,
+    val word: String,
+    val reading: String,
+    val meaning: String
+)
+
+data class AttachedDocument(
+    val fileName: String,
+    val textContent: String?,
+    val pdfPagesBase64: List<String> = emptyList()
 )
 
 data class AppThemeColors(
@@ -269,6 +296,27 @@ val FREE_TIER_MODELS = listOf(
 
 val CATEGORIES = listOf("Tümü", "Uygulamalar", "Eğitim", "Kamu", "Araçlar")
 
+val WORD_BANK = listOf(
+    WordEntry("İngilizce", "Ephemeral", "efemerıl", "Kısa ömürlü, geçici"),
+    WordEntry("İngilizce", "Ubiquitous", "yubikuitıs", "Her yerde bulunan, yaygın"),
+    WordEntry("İngilizce", "Meticulous", "metikülus", "Titiz, kılı kırk yaran"),
+    WordEntry("İngilizce", "Resilient", "rizilyınt", "Dirençli, çabuk toparlanan"),
+    WordEntry("İngilizce", "Pragmatic", "pragmatik", "Faydacı, uygulamaya dönük"),
+    WordEntry("İngilizce", "Ambiguous", "embigyuıs", "Belirsiz, iki anlamlı"),
+    WordEntry("Latince", "Carpe Diem", "karpe diyem", "Günü yakala, anı değerlendir"),
+    WordEntry("Latince", "Veni, Vidi, Vici", "veni vidi viki", "Geldim, gördüm, yendim"),
+    WordEntry("Latince", "Status Quo", "status kuo", "Mevcut durum, süregelen düzen"),
+    WordEntry("Latince", "Terra Incognita", "terra inkognita", "Bilinmeyen, keşfedilmemiş toprak"),
+    WordEntry("Latince", "Ad Infinitum", "ad infinitum", "Sonsuza dek, sınırsızca"),
+    WordEntry("Latince", "Vox Populi", "voks populi", "Halkın sesi, kamuoyu"),
+    WordEntry("Farsça", "آسمان (Âsuman)", "âsuman", "Gökyüzü, sema"),
+    WordEntry("Farsça", "خورشید (Hurşid)", "hurşid", "Güneş"),
+    WordEntry("Farsça", "امید (Ümid)", "ümid", "Umut, beklenti"),
+    WordEntry("Farsça", "دانش (Dâniş)", "dâniş", "Bilgi, ilim, irfan"),
+    WordEntry("Farsça", "بهار (Bahar)", "bahar", "İlkbahar, tazelik"),
+    WordEntry("Farsça", "ستاره (Sitâre)", "sitâre", "Yıldız")
+)
+
 const val DEFAULT_SYSTEM_PROMPT = "Sen kullanıcının Android telefonundaki kişisel başlatıcı asistanısın. Kısa, net, samimi ve Türkçe cevap ver."
 
 fun getDefaultQuickChips(): List<QuickPromptChip> = listOf(
@@ -299,18 +347,42 @@ fun getDefaultWebShortcuts(): List<WebShortcut> = listOf(
 )
 
 class MainActivity : ComponentActivity() {
+    var incomingSharedText by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleIncomingIntent(intent)
         setContent {
             BackHandler(enabled = true) {}
-            LauncherHomeScreen()
+            LauncherHomeScreen(
+                sharedText = incomingSharedText,
+                onSharedTextConsumed = { incomingSharedText = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND && intent.type == "text/plain") {
+            val shared = intent.getStringExtra(Intent.EXTRA_TEXT)
+            if (!shared.isNullOrBlank()) {
+                incomingSharedText = shared
+            }
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
-fun LauncherHomeScreen() {
+fun LauncherHomeScreen(
+    sharedText: String? = null,
+    onSharedTextConsumed: () -> Unit = {}
+) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("AIHubPrefs", Context.MODE_PRIVATE) }
     val coroutineScope = rememberCoroutineScope()
@@ -339,6 +411,7 @@ fun LauncherHomeScreen() {
     var webShortcuts by remember { mutableStateOf(loadWebShortcuts(prefs)) }
     var quickChips by remember { mutableStateOf(loadQuickChips(prefs)) }
     var notesList by remember { mutableStateOf(loadNotes(prefs)) }
+    var favoriteContacts by remember { mutableStateOf(loadFavoriteContacts(prefs)) }
 
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var selectedModel by remember {
@@ -350,10 +423,14 @@ fun LauncherHomeScreen() {
     var systemPrompt by remember {
         mutableStateOf(prefs.getString("gemini_system_prompt", DEFAULT_SYSTEM_PROMPT) ?: DEFAULT_SYSTEM_PROMPT)
     }
+    var wordLangFilter by remember {
+        mutableStateOf(prefs.getString("word_lang_filter", "Tümü") ?: "Tümü")
+    }
     var cityName by remember { mutableStateOf(prefs.getString("weather_city", "Ankara") ?: "Ankara") }
     var autoSpeak by remember { mutableStateOf(prefs.getBoolean("auto_speak", false)) }
     var useWallpaper by remember { mutableStateOf(prefs.getBoolean("use_wallpaper", false)) }
     var enableWebSearch by remember { mutableStateOf(prefs.getBoolean("enable_web_search", true)) }
+    var showWordCard by remember { mutableStateOf(prefs.getBoolean("show_word_card", true)) }
     var isGridExpanded by remember { mutableStateOf(prefs.getBoolean("grid_expanded", true)) }
     var selectedCategory by remember { mutableStateOf("Tümü") }
     var isFlashlightOn by remember { mutableStateOf(false) }
@@ -362,16 +439,38 @@ fun LauncherHomeScreen() {
         APP_THEMES.find { it.id == selectedThemeId } ?: APP_THEMES[1]
     }
 
+    // Günlük Kelime Seçimi
+    val filteredWords = remember(wordLangFilter) {
+        if (wordLangFilter == "Tümü") WORD_BANK else WORD_BANK.filter { it.lang == wordLangFilter }
+    }
+    var wordOffset by remember { mutableIntStateOf(0) }
+    val currentWord = remember(filteredWords, wordOffset) {
+        val dayIndex = Calendar.getInstance().get(Calendar.DAY_OF_YEAR)
+        val list = filteredWords.ifEmpty { WORD_BANK }
+        list[(dayIndex + wordOffset) % list.size]
+    }
+
     var showAppDrawer by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAddWebDialog by remember { mutableStateOf(false) }
     var showNotesDialog by remember { mutableStateOf(false) }
+    var showAddFavContactDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
     var chatInput by remember { mutableStateOf("") }
     var attachedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var attachedDoc by remember { mutableStateOf<AttachedDocument?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     var pendingContactAction by remember { mutableStateOf<PendingContactAction?>(null) }
+
+    // Paylaşım Menüsünden (Share Target) Gelen Metni Yakala
+    LaunchedEffect(sharedText) {
+        if (!sharedText.isNullOrBlank()) {
+            chatInput = "Şu metni özetle ve açıkla:\n$sharedText"
+            Toast.makeText(context, "Paylaşılan metin asistan kutusuna aktarıldı", Toast.LENGTH_SHORT).show()
+            onSharedTextConsumed()
+        }
+    }
 
     // Hava Durumu & Saat & Pil
     var currentTime by remember { mutableStateOf("") }
@@ -391,7 +490,7 @@ fun LauncherHomeScreen() {
             } else {
                 add(
                     ChatMessage(
-                        "✨ AI Hub v6 Hazır!\n• WhatsApp & SMS: \"WhatsApp'tan Ahmet'e 'Yoldayım' yaz\" veya \"Ali'ye SMS at: 'Geldim'\"\n• Harita: \"Pursaklar'a yol tarifi başlat\" veya \"Nöbetçi eczane haritada aç\"",
+                        "✨ AI Hub v7 Hazır!\n• Hızlı Kişi Baloncukları, PDF/TXT Belge Özeti, Çevrimdışı Hesap Makinesi, Paylaşım Menüsü ve Günlük Kelime Kartı aktif.",
                         isUser = false,
                         isSystem = true
                     )
@@ -500,18 +599,55 @@ fun LauncherHomeScreen() {
         saveNotes(prefs, list)
     }
 
+    fun saveFavContactList(list: List<FavoriteContact>) {
+        favoriteContacts = list
+        saveFavoriteContacts(prefs, list)
+    }
+
     fun addMessageAndSave(msg: ChatMessage) {
         chatMessages.add(msg)
         saveChatHistory(prefs, chatMessages)
     }
 
-    // Rehber İşlemi Yürütücü (Arama, WhatsApp veya SMS)
+    fun dialDirect(name: String, phone: String) {
+        try {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone)}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(dialIntent)
+            addMessageAndSave(ChatMessage("📞 $name ($phone) arama ekranına yazıldı.", isUser = false))
+        } catch (e: Exception) {
+            addMessageAndSave(ChatMessage("⚠️ Arama ekranı açılamadı: ${e.localizedMessage}", isUser = false))
+        }
+    }
+
+    fun openWhatsAppDirect(name: String, phone: String, message: String = "") {
+        val intlPhone = formatPhoneForWhatsApp(phone)
+        val encodedText = URLEncoder.encode(message, "UTF-8")
+        val waUrl = if (message.isNotBlank()) {
+            "https://api.whatsapp.com/send?phone=$intlPhone&text=$encodedText"
+        } else {
+            "https://api.whatsapp.com/send?phone=$intlPhone"
+        }
+        try {
+            val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(waIntent)
+            val preview = if (message.isNotBlank()) ": \"$message\"" else ""
+            addMessageAndSave(ChatMessage("💬 $name için WhatsApp sohbeti açıldı$preview", isUser = false))
+        } catch (e: Exception) {
+            addMessageAndSave(ChatMessage("⚠️ WhatsApp açılamadı: ${e.localizedMessage}", isUser = false))
+        }
+    }
+
+    // Rehber İşlemi Yürütücü
     fun executeContactAction(action: PendingContactAction) {
         val match = findContactByName(context, action.contactName)
         if (match == null) {
             addMessageAndSave(
                 ChatMessage(
-                    "🔍 Rehberde \"${action.contactName}\" ile eşleşen kayıt bulunamadı. (Ayarlar > Uygulamalar > AI Hub Launcher > İzinler > Kişiler izninin açık olduğundan emin olun.)",
+                    "🔍 Rehberde \"${action.contactName}\" ile eşleşen kayıt bulunamadı.",
                     isUser = false
                 )
             )
@@ -519,36 +655,8 @@ fun LauncherHomeScreen() {
         }
 
         when (action.type) {
-            "CALL" -> {
-                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(match.phoneNumber)}")).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                try {
-                    context.startActivity(dialIntent)
-                    addMessageAndSave(ChatMessage("📞 ${match.name} (${match.phoneNumber}) arama ekranına yazıldı.", isUser = false))
-                } catch (e: Exception) {
-                    addMessageAndSave(ChatMessage("⚠️ Arama ekranı açılamadı: ${e.localizedMessage}", isUser = false))
-                }
-            }
-            "WHATSAPP" -> {
-                val intlPhone = formatPhoneForWhatsApp(match.phoneNumber)
-                val encodedText = URLEncoder.encode(action.messageBody, "UTF-8")
-                val waUrl = if (action.messageBody.isNotBlank()) {
-                    "https://api.whatsapp.com/send?phone=$intlPhone&text=$encodedText"
-                } else {
-                    "https://api.whatsapp.com/send?phone=$intlPhone"
-                }
-                try {
-                    val waIntent = Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(waIntent)
-                    val preview = if (action.messageBody.isNotBlank()) ": \"${action.messageBody}\"" else ""
-                    addMessageAndSave(ChatMessage("💬 ${match.name} için WhatsApp sohbeti açıldı$preview", isUser = false))
-                } catch (e: Exception) {
-                    addMessageAndSave(ChatMessage("⚠️ WhatsApp açılamadı: ${e.localizedMessage}", isUser = false))
-                }
-            }
+            "CALL" -> dialDirect(match.name, match.phoneNumber)
+            "WHATSAPP" -> openWhatsAppDirect(match.name, match.phoneNumber, action.messageBody)
             "SMS" -> {
                 try {
                     val smsIntent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:${Uri.encode(match.phoneNumber)}")).apply {
@@ -574,8 +682,28 @@ fun LauncherHomeScreen() {
         pendingContactAction = null
         if (granted && pending != null) {
             executeContactAction(pending)
-        } else {
-            addMessageAndSave(ChatMessage("⚠️ Kişiyi rehberden bulabilmem için Rehber (Kişiler) izni vermelisiniz.", isUser = false))
+        } else if (!granted) {
+            addMessageAndSave(ChatMessage("⚠️ Rehber izni verilmedi.", isUser = false))
+        }
+    }
+
+    // Sık Kullanılan Kişi Seçici (Sistem Rehberinden Tek Dokunuşla Seçim)
+    val contactPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickContact()
+    ) { contactUri ->
+        if (contactUri != null) {
+            val picked = resolvePickedContact(context, contactUri)
+            if (picked != null) {
+                if (favoriteContacts.size >= 4) {
+                    Toast.makeText(context, "En fazla 4 hızlı kişi ekleyebilirsiniz", Toast.LENGTH_SHORT).show()
+                } else {
+                    val newFav = FavoriteContact(UUID.randomUUID().toString(), picked.name, picked.phoneNumber)
+                    saveFavContactList(favoriteContacts + newFav)
+                    Toast.makeText(context, "${picked.name} hızlı kişilere eklendi", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                Toast.makeText(context, "Seçilen kişide telefon numarası bulunamadı", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -589,17 +717,43 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // Yerel Cihaz Komutları İşleyicisi (WhatsApp, SMS, Harita, Arama, Alarm, Zamanlayıcı)
+    // Yerel Cihaz Komutları + Çevrimdışı Hesap Makinesi & Tarih Hesaplayıcı
     fun tryExecuteDeviceCommand(query: String): Boolean {
-        val lower = query.lowercase(Locale("tr")).trim()
+        val trimmed = query.trim()
+        val lower = trimmed.lowercase(Locale("tr"))
 
-        // 1. WhatsApp Hızlı Mesaj ("WhatsApp'tan Ahmet'e 'Yoldayım' yaz", "WhatsApp Ali'ye Selam gönder")
+        // 0A. Çevrimdışı Hesap Makinesi ("12500 * 0.18", "(450 + 320) / 2")
+        val mathCleaned = trimmed.replace(",", ".").replace("x", "*").replace("×", "*").replace("÷", "/")
+        if (mathCleaned.matches(Regex("^[0-9+\\-*/().\\s]+$")) && mathCleaned.any { it in "+-*/" }) {
+            val result = evaluateSimpleMath(mathCleaned)
+            if (result != null && !result.isNaN() && !result.isInfinite()) {
+                val df = DecimalFormat("#,##0.####")
+                addMessageAndSave(ChatMessage("🧮 Sonuç: ${df.format(result)}", isUser = false))
+                return true
+            }
+        }
+
+        // 0B. Çevrimdışı Tarih Hesaplayıcı ("45 gün sonrası hangi tarih?", "15 gün öncesi")
+        val dayOffsetMatch = Regex("(\\d+)\\s*gün\\s*(sonra|sonrası|önce|öncesi)").find(lower)
+        if (dayOffsetMatch != null) {
+            val days = dayOffsetMatch.groupValues[1].toIntOrNull()
+            val direction = if (dayOffsetMatch.groupValues[2].startsWith("önce")) -1 else 1
+            if (days != null) {
+                val cal = Calendar.getInstance()
+                cal.add(Calendar.DAY_OF_YEAR, days * direction)
+                val formattedDate = SimpleDateFormat("d MMMM yyyy EEEE", Locale("tr")).format(cal.time)
+                val label = if (direction > 0) "$days gün sonrası" else "$days gün öncesi"
+                addMessageAndSave(ChatMessage("📅 $label: $formattedDate", isUser = false))
+                return true
+            }
+        }
+
+        // 1. WhatsApp Hızlı Mesaj
         if (lower.startsWith("whatsapp") || lower.startsWith("vatsap")) {
-            val withoutPrefix = query
+            val withoutPrefix = trimmed
                 .replace(Regex("(?i)^(whatsapp|vatsap)(['’]?(tan|ten|dan|den|ta|te|da|de))?\\s*"), "")
                 .trim()
 
-            // Kişi adı ve mesaj gövdesini ayır ("Ahmet'e 'Yoldayım' yaz" veya "Ahmet'e: Yoldayım")
             val targetRegex = Regex("^(.+?)(?:['’]?(?:e|a|ye|ya))\\s*[:\\-]?\\s*(.+)$", RegexOption.IGNORE_CASE)
             val match = targetRegex.find(withoutPrefix)
             if (match != null) {
@@ -619,10 +773,10 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 2. SMS Hızlı Mesaj ("Ali'ye SMS at: 'Geldim'", "Ahmet'e mesaj at Yoldayım")
+        // 2. SMS Hızlı Mesaj
         if (lower.contains("sms at") || lower.contains("sms gönder") || lower.contains("mesaj at") || lower.contains("mesaj gönder")) {
             val smsRegex = Regex("^(.+?)(?:['’]?(?:e|a|ye|ya))\\s+(?:sms|mesaj)\\s+(?:at|gönder|yolla)\\s*[:\\-]?\\s*(.*)$", RegexOption.IGNORE_CASE)
-            val match = smsRegex.find(query.trim())
+            val match = smsRegex.find(trimmed)
             if (match != null) {
                 val rawName = match.groupValues[1]
                     .replace(Regex("(?i)\\s+(bey|hanım|abi|abla|hocam)$"), "")
@@ -639,9 +793,9 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 3. Google Haritalar Yol Tarifi & Yer Arama ("Pursaklar'a yol tarifi başlat", "Nöbetçi eczane haritada aç")
+        // 3. Google Haritalar Yol Tarifi & Yer Arama
         if (lower.contains("yol tarifi") || lower.contains("rota çiz") || lower.contains("navigasyon") || lower.contains("haritada aç") || lower.contains("haritada ara") || lower.contains("haritada göster")) {
-            val destination = query
+            val destination = trimmed
                 .replace(Regex("(?i)(yol\\s+tarifi(\\s+başlat|\\s+ver|\\s+al)?|rota\\s+çiz|navigasyon(\\s+başlat)?|haritada\\s+(aç|ara|göster))"), "")
                 .replace(Regex("[’']?(e|a|ye|ya|ne|na)$", RegexOption.IGNORE_CASE), "")
                 .trim()
@@ -670,7 +824,7 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 4. Zamanlayıcı ("15 dakika zamanlayıcı kur", "10 dk sayaç")
+        // 4. Zamanlayıcı
         if (lower.contains("zamanlayıcı") || lower.contains("sayaç") || lower.contains("geri sayım")) {
             val numMatch = Regex("(\\d+)").find(lower)
             val value = numMatch?.groupValues?.get(1)?.toIntOrNull()
@@ -702,7 +856,7 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 5. Alarm Kurma ("08:30 alarm kur", "saat 8.30'a alarm kur")
+        // 5. Alarm Kurma
         if (lower.contains("alarm")) {
             val timeMatch = Regex("(\\d{1,2})[:.\\s](\\d{2})").find(lower)
             val hourOnlyMatch = Regex("(?:saat\\s+)?(\\d{1,2})").find(lower)
@@ -740,9 +894,9 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 6. Telefon Araması ("0555... ara", "Ahmet'i ara", "Babamı ara")
+        // 6. Telefon Araması
         if (lower.endsWith(" ara") || lower.contains(" numarasını ara")) {
-            val digits = query.replace(Regex("[^0-9+]"), "")
+            val digits = trimmed.replace(Regex("[^0-9+]"), "")
             if (digits.length >= 3) {
                 return try {
                     val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")).apply {
@@ -756,7 +910,7 @@ fun LauncherHomeScreen() {
                     true
                 }
             } else {
-                val cleanedName = query
+                val cleanedName = trimmed
                     .replace(Regex("(?i)(numarasını\\s+ara|ara)$"), "")
                     .replace(Regex("[’']\\s*(i|ı|u|ü|yi|yı|yu|yü|e|a|ye|ya|ni|nı|nu|nü)$", RegexOption.IGNORE_CASE), "")
                     .replace(Regex("(?i)\\s+(bey|hanım|abi|abla|hocam)$"), "")
@@ -777,6 +931,7 @@ fun LauncherHomeScreen() {
     ) { bitmap ->
         if (bitmap != null) {
             attachedBitmap = scaleBitmapDown(bitmap, 1024)
+            attachedDoc = null
             Toast.makeText(context, "Fotoğraf eklendi, sorunuzu yazıp gönderin", Toast.LENGTH_SHORT).show()
         }
     }
@@ -788,22 +943,63 @@ fun LauncherHomeScreen() {
             val bmp = loadBitmapFromUri(context, uri)
             if (bmp != null) {
                 attachedBitmap = scaleBitmapDown(bmp, 1024)
+                attachedDoc = null
                 Toast.makeText(context, "Görsel eklendi, sorunuzu yazıp gönderin", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // PDF veya TXT Belge Seçici
+    val documentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            coroutineScope.launch {
+                val doc = extractDocumentFromUri(context, uri)
+                if (doc != null) {
+                    attachedDoc = doc
+                    attachedBitmap = null
+                    Toast.makeText(context, "📄 ${doc.fileName} eklendi", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Belge okunamadı (PDF veya TXT seçin)", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
 
     fun handleUserQuery(rawQuery: String) {
         val currentImage = attachedBitmap
-        val query = rawQuery.trim().ifEmpty { if (currentImage != null) "Bu görseli analiz et ve önemli kısımları açıkla." else "" }
+        val currentDoc = attachedDoc
+        val query = rawQuery.trim().ifEmpty {
+            when {
+                currentDoc != null -> "Bu belgeyi (${currentDoc.fileName}) ana hatlarıyla özetle ve önemli noktaları maddeler halinde çıkar."
+                currentImage != null -> "Bu görseli analiz et ve önemli kısımları açıkla."
+                else -> ""
+            }
+        }
         if (query.isEmpty()) return
 
         attachedBitmap = null
-        addMessageAndSave(ChatMessage(query, isUser = true, hasImage = currentImage != null))
+        attachedDoc = null
+
+        val userMsgText = if (currentDoc?.textContent != null) {
+            "$query\n\n[Belge: ${currentDoc.fileName}]\n${currentDoc.textContent.take(14000)}"
+        } else {
+            query
+        }
+
+        addMessageAndSave(
+            ChatMessage(
+                text = query,
+                isUser = true,
+                hasImage = currentImage != null,
+                attachmentName = currentDoc?.fileName
+            )
+        )
 
         val lower = query.lowercase(Locale("tr"))
 
-        if (currentImage == null && (lower.startsWith("not al") || lower.startsWith("not ekle") || lower.startsWith("kaydet:"))) {
+        if (currentImage == null && currentDoc == null && (lower.startsWith("not al") || lower.startsWith("not ekle") || lower.startsWith("kaydet:"))) {
             val noteContent = query.replaceFirst(Regex("^(not al|not ekle|kaydet)\\s*:?\\s*", RegexOption.IGNORE_CASE), "").trim()
             if (noteContent.isNotEmpty()) {
                 val dateStr = SimpleDateFormat("d MMM HH:mm", Locale("tr")).format(Date())
@@ -814,11 +1010,11 @@ fun LauncherHomeScreen() {
             }
         }
 
-        if (currentImage == null && tryExecuteDeviceCommand(query)) {
+        if (currentImage == null && currentDoc == null && tryExecuteDeviceCommand(query)) {
             return
         }
 
-        val isOpenCommand = currentImage == null && (lower.contains("aç") || lower.contains("başlat") || lower.contains("gir"))
+        val isOpenCommand = currentImage == null && currentDoc == null && (lower.contains("aç") || lower.contains("başlat") || lower.contains("gir"))
 
         val matchedWeb = if (isOpenCommand) {
             webShortcuts.find { lower.contains(it.title.lowercase(Locale("tr"))) }
@@ -846,6 +1042,8 @@ fun LauncherHomeScreen() {
             return
         }
 
+        val hasMedia = currentImage != null || (currentDoc != null && currentDoc.pdfPagesBase64.isNotEmpty())
+
         isLoading = true
         coroutineScope.launch {
             val reply = callGeminiApiMultimodal(
@@ -853,8 +1051,10 @@ fun LauncherHomeScreen() {
                 model = selectedModel,
                 systemInstructionText = systemPrompt,
                 history = chatMessages.toList(),
+                latestOverridePrompt = userMsgText,
                 imageBitmap = currentImage,
-                useGoogleSearch = enableWebSearch && currentImage == null
+                pdfPagesBase64 = currentDoc?.pdfPagesBase64 ?: emptyList(),
+                useGoogleSearch = enableWebSearch && !hasMedia && currentDoc == null
             )
             isLoading = false
             addMessageAndSave(ChatMessage(reply, isUser = false))
@@ -1030,7 +1230,7 @@ fun LauncherHomeScreen() {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(34.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (isFlashlightOn) Color(0xFFFACC15) else theme.surfaceBg)
                             .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
@@ -1041,14 +1241,14 @@ fun LauncherHomeScreen() {
                             imageVector = if (isFlashlightOn) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
                             contentDescription = "El Feneri",
                             tint = if (isFlashlightOn) Color.Black else theme.textPrimary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(34.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(theme.surfaceBg)
                             .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
@@ -1065,14 +1265,14 @@ fun LauncherHomeScreen() {
                             Icons.Default.Wifi,
                             contentDescription = "Wi-Fi",
                             tint = theme.secondaryAccent,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(34.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(theme.surfaceBg)
                             .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
@@ -1083,14 +1283,14 @@ fun LauncherHomeScreen() {
                             Icons.Default.EditNote,
                             contentDescription = "Notlarım",
                             tint = Color(0xFFF59E0B),
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                         if (notesList.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
                                     .padding(2.dp)
-                                    .size(14.dp)
+                                    .size(13.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFEF4444)),
                                 contentAlignment = Alignment.Center
@@ -1103,7 +1303,7 @@ fun LauncherHomeScreen() {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(34.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(theme.surfaceBg)
                             .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
@@ -1114,14 +1314,14 @@ fun LauncherHomeScreen() {
                             Icons.Default.Apps,
                             contentDescription = "Uygulamalar",
                             tint = theme.primaryAccent,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(34.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(theme.surfaceBg)
                             .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
@@ -1136,14 +1336,14 @@ fun LauncherHomeScreen() {
                             Icons.Default.Delete,
                             contentDescription = "Temizle",
                             tint = theme.textSecondary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
 
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(34.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(theme.primaryAccent)
                             .clickable { showSettingsDialog = true },
@@ -1153,7 +1353,7 @@ fun LauncherHomeScreen() {
                             Icons.Default.Settings,
                             contentDescription = "Ayarlar",
                             tint = Color.White,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -1161,13 +1361,153 @@ fun LauncherHomeScreen() {
 
             HorizontalDivider(color = theme.borderColor)
 
-            // 2. SABİTLENMİŞ UYGULAMALAR VE WEB KISAYOLLARI
+            // 2. SIK KULLANILAN KİŞİLER BALONCUKLARI + GÜNLÜK KELİME KARTI ŞERİDİ
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(theme.cardBg.copy(alpha = 0.55f))
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Hızlı Kişi Baloncukları (Dokun: Ara, Uzun Bas: WhatsApp)
+                favoriteContacts.forEach { fav ->
+                    val initials = fav.name.split(" ")
+                        .filter { it.isNotBlank() }
+                        .take(2)
+                        .joinToString("") { it.first().uppercaseChar().toString() }
+                        .ifEmpty { "?" }
+
+                    Surface(
+                        color = theme.surfaceBg,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .border(1.dp, theme.primaryAccent.copy(alpha = 0.6f), CircleShape)
+                            .combinedClickable(
+                                onClick = { dialDirect(fav.name, fav.phoneNumber) },
+                                onLongClick = { openWhatsAppDirect(fav.name, fav.phoneNumber) }
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 4.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(theme.primaryAccent),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(initials, color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text(
+                                text = fav.name.substringBefore(" "),
+                                color = theme.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                // + Kişi Ekle / Yönet Butonu
+                Surface(
+                    color = theme.surfaceBg,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .border(1.dp, theme.borderColor, CircleShape)
+                        .clickable {
+                            if (favoriteContacts.size < 4) {
+                                contactPickerLauncher.launch(null)
+                            } else {
+                                showAddFavContactDialog = true
+                            }
+                        }
+                        .combinedClickable(
+                            onClick = {
+                                if (favoriteContacts.size < 4) {
+                                    contactPickerLauncher.launch(null)
+                                } else {
+                                    showAddFavContactDialog = true
+                                }
+                            },
+                            onLongClick = { showAddFavContactDialog = true }
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.PersonAdd, contentDescription = "Hızlı Kişi", tint = theme.primaryAccent, modifier = Modifier.size(14.dp))
+                        if (favoriteContacts.isEmpty()) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Hızlı Kişi", color = theme.textSecondary, fontSize = 11.sp)
+                        }
+                    }
+                }
+
+                // Günlük Kelime & Telaffuz Kartı
+                if (showWordCard) {
+                    Surface(
+                        color = theme.surfaceBg,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.border(1.dp, theme.secondaryAccent.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text("📖", fontSize = 12.sp)
+                            Column {
+                                Text(
+                                    text = "${currentWord.word} (${currentWord.lang})",
+                                    color = theme.primaryAccent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = currentWord.meaning,
+                                    color = theme.textPrimary,
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                contentDescription = "Telaffuz",
+                                tint = theme.secondaryAccent,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable {
+                                        tts?.speak(currentWord.reading, TextToSpeech.QUEUE_FLUSH, null, null)
+                                    }
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = "Sonraki Kelime",
+                                tint = theme.textSecondary,
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .clickable { wordOffset += 1 }
+                            )
+                        }
+                    }
+                }
+            }
+
+            HorizontalDivider(color = theme.borderColor)
+
+            // 3. SABİTLENMİŞ UYGULAMALAR VE WEB KISAYOLLARI
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(theme.cardBg.copy(alpha = 0.45f))
                     .animateContentSize()
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1222,7 +1562,7 @@ fun LauncherHomeScreen() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 5.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     CATEGORIES.forEach { cat ->
@@ -1254,7 +1594,7 @@ fun LauncherHomeScreen() {
                             .clickable {
                                 if (selectedCategory == "Uygulamalar") showAppDrawer = true else showAddWebDialog = true
                             }
-                            .padding(14.dp),
+                            .padding(12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1269,12 +1609,12 @@ fun LauncherHomeScreen() {
                         }
                     }
                 } else {
-                    val gridMaxHeight = if (isGridExpanded) 310.dp else 145.dp
+                    val gridMaxHeight = if (isGridExpanded) 280.dp else 136.dp
 
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(5),
                         modifier = Modifier.heightIn(max = gridMaxHeight),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(displayedApps, key = { it.packageName }) { app ->
@@ -1295,10 +1635,10 @@ fun LauncherHomeScreen() {
                                     painter = rememberDrawablePainter(drawable = app.icon),
                                     contentDescription = app.label,
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(40.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                 )
-                                Spacer(modifier = Modifier.height(3.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = app.label,
                                     color = theme.textPrimary,
@@ -1327,15 +1667,15 @@ fun LauncherHomeScreen() {
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(42.dp)
+                                        .size(40.dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(theme.surfaceBg)
                                         .border(1.dp, theme.secondaryAccent.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(web.emoji, fontSize = 20.sp)
+                                    Text(web.emoji, fontSize = 19.sp)
                                 }
-                                Spacer(modifier = Modifier.height(3.dp))
+                                Spacer(modifier = Modifier.height(2.dp))
                                 Text(
                                     text = web.title,
                                     color = theme.textPrimary,
@@ -1353,7 +1693,7 @@ fun LauncherHomeScreen() {
 
             HorizontalDivider(color = theme.borderColor)
 
-            // 3. GEMINI SOHBET GEÇMİŞİ
+            // 4. GEMINI SOHBET GEÇMİŞİ
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -1361,7 +1701,7 @@ fun LauncherHomeScreen() {
                     .fillMaxWidth()
                     .padding(horizontal = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 10.dp)
+                contentPadding = PaddingValues(vertical = 8.dp)
             ) {
                 items(chatMessages) { msg ->
                     Box(
@@ -1391,6 +1731,15 @@ fun LauncherHomeScreen() {
                                 if (msg.hasImage) {
                                     Text(
                                         "🖼️ [Görsel Eklendi]",
+                                        color = if (msg.isUser) Color.White else theme.primaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                }
+                                if (!msg.attachmentName.isNullOrBlank()) {
+                                    Text(
+                                        "📄 [${msg.attachmentName}]",
                                         color = if (msg.isUser) Color.White else theme.primaryAccent,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
@@ -1458,7 +1807,7 @@ fun LauncherHomeScreen() {
                 }
             }
 
-            // 4. ÖZELLEŞTİRİLEBİLİR HIZLI KOMUT ÇİPLERİ
+            // 5. ÖZELLEŞTİRİLEBİLİR HIZLI KOMUT ÇİPLERİ
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1507,8 +1856,8 @@ fun LauncherHomeScreen() {
                 }
             }
 
-            // 5. EKLENEN GÖRSEL ÖNİZLEME
-            if (attachedBitmap != null) {
+            // 6. EKLENEN GÖRSEL VEYA PDF/TXT BELGE ÖNİZLEME
+            if (attachedBitmap != null || attachedDoc != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1516,71 +1865,98 @@ fun LauncherHomeScreen() {
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Image(
-                        bitmap = attachedBitmap!!.asImageBitmap(),
-                        contentDescription = "Seçilen Görsel",
-                        modifier = Modifier
-                            .size(46.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        "Görsel hazır. Sorunu yaz veya doğrudan gönder.",
-                        color = theme.primaryAccent,
-                        fontSize = 12.sp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { attachedBitmap = null }) {
-                        Icon(Icons.Default.Close, contentDescription = "Görseli Kaldır", tint = Color(0xFFEF4444))
+                    if (attachedBitmap != null) {
+                        Image(
+                            bitmap = attachedBitmap!!.asImageBitmap(),
+                            contentDescription = "Seçilen Görsel",
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            "Görsel hazır. Sorunu yaz veya gönder.",
+                            color = theme.primaryAccent,
+                            fontSize = 12.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else if (attachedDoc != null) {
+                        Icon(Icons.Default.Description, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(28.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Text(
+                            "📄 ${attachedDoc!!.fileName} hazır. Özetle veya soru sor.",
+                            color = theme.primaryAccent,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    IconButton(onClick = {
+                        attachedBitmap = null
+                        attachedDoc = null
+                    }) {
+                        Icon(Icons.Default.Close, contentDescription = "Kaldır", tint = Color(0xFFEF4444))
                     }
                 }
             }
 
-            // 6. MESAJ, KAMERA, GALERİ VE SESLİ KOMUT ÇUBUĞU
+            // 7. MESAJ, KAMERA, GALERİ, PDF/TXT BELGE VE SESLİ KOMUT ÇUBUĞU
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(theme.bgBottom.copy(alpha = 0.92f))
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
                     onClick = { cameraLauncher.launch(null) },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(theme.surfaceBg)
                         .border(1.dp, theme.borderColor, CircleShape)
                 ) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = "Kamera", tint = Color(0xFF22C55E), modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.CameraAlt, contentDescription = "Kamera", tint = Color(0xFF22C55E), modifier = Modifier.size(17.dp))
                 }
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(3.dp))
                 IconButton(
                     onClick = { galleryLauncher.launch("image/*") },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(theme.surfaceBg)
                         .border(1.dp, theme.borderColor, CircleShape)
                 ) {
-                    Icon(Icons.Default.Image, contentDescription = "Galeri", tint = Color(0xFFA855F7), modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.Image, contentDescription = "Galeri", tint = Color(0xFFA855F7), modifier = Modifier.size(17.dp))
                 }
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(3.dp))
+                IconButton(
+                    onClick = { documentLauncher.launch(arrayOf("application/pdf", "text/plain")) },
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(theme.surfaceBg)
+                        .border(1.dp, theme.borderColor, CircleShape)
+                ) {
+                    Icon(Icons.Default.Description, contentDescription = "PDF veya TXT Belge", tint = Color(0xFFF59E0B), modifier = Modifier.size(17.dp))
+                }
+                Spacer(modifier = Modifier.width(3.dp))
                 IconButton(
                     onClick = { startVoiceInput() },
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(34.dp)
                         .clip(CircleShape)
                         .background(theme.surfaceBg)
                         .border(1.dp, theme.borderColor, CircleShape)
                 ) {
-                    Icon(Icons.Default.Mic, contentDescription = "Sesli Komut", tint = theme.secondaryAccent, modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.Mic, contentDescription = "Sesli Komut", tint = theme.secondaryAccent, modifier = Modifier.size(17.dp))
                 }
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 OutlinedTextField(
                     value = chatInput,
                     onValueChange = { chatInput = it },
-                    placeholder = { Text("Sor, WhatsApp yaz, yol tarifi al...", color = theme.textSecondary, fontSize = 13.sp) },
+                    placeholder = { Text("Sor, hesapla, belge yükle...", color = theme.textSecondary, fontSize = 12.sp) },
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                     singleLine = true,
@@ -1593,7 +1969,7 @@ fun LauncherHomeScreen() {
                         unfocusedBorderColor = theme.borderColor
                     )
                 )
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(5.dp))
                 IconButton(
                     onClick = {
                         val q = chatInput
@@ -1601,17 +1977,71 @@ fun LauncherHomeScreen() {
                         handleUserQuery(q)
                     },
                     modifier = Modifier
-                        .size(42.dp)
+                        .size(40.dp)
                         .clip(CircleShape)
                         .background(theme.primaryAccent)
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White, modifier = Modifier.size(19.dp))
                 }
             }
         }
     }
 
-    // 7. NOTLARIM PENCERESİ
+    // 8. SIK KULLANILAN KİŞİLER YÖNETİM PENCERESİ
+    if (showAddFavContactDialog) {
+        AlertDialog(
+            onDismissRequest = { showAddFavContactDialog = false },
+            containerColor = theme.cardBg,
+            title = { Text("📞 Hızlı Kişi Baloncukları (${favoriteContacts.size}/4)", color = theme.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Ana ekrandaki baloncuklara tek dokununca arama ekranı açılır, uzun basınca WhatsApp sohbeti başlar.",
+                        color = theme.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    favoriteContacts.forEach { fav ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(theme.surfaceBg)
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(fav.name, color = theme.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                Text(fav.phoneNumber, color = theme.textSecondary, fontSize = 11.sp)
+                            }
+                            IconButton(onClick = {
+                                saveFavContactList(favoriteContacts.filterNot { it.id == fav.id })
+                            }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Kaldır", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    if (favoriteContacts.size < 4) {
+                        Button(
+                            onClick = {
+                                showAddFavContactDialog = false
+                                contactPickerLauncher.launch(null)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("+ Rehberden Kişi Seç")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showAddFavContactDialog = false }) {
+                    Text("Kapat", color = theme.primaryAccent)
+                }
+            }
+        )
+    }
+
+    // 9. NOTLARIM PENCERESİ
     if (showNotesDialog) {
         var newNoteInput by remember { mutableStateOf("") }
         AlertDialog(
@@ -1682,7 +2112,7 @@ fun LauncherHomeScreen() {
         )
     }
 
-    // 8. TÜM UYGULAMALAR ÇEKMECESİ
+    // 10. TÜM UYGULAMALAR ÇEKMECESİ
     if (showAppDrawer) {
         ModalBottomSheet(
             onDismissRequest = {
@@ -1775,7 +2205,7 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // 9. ÖZEL WEB KISAYOLU EKLEME PENCERESİ
+    // 11. ÖZEL WEB KISAYOLU EKLEME PENCERESİ
     if (showAddWebDialog) {
         var title by remember { mutableStateOf("") }
         var emoji by remember { mutableStateOf("🌐") }
@@ -1864,7 +2294,7 @@ fun LauncherHomeScreen() {
         )
     }
 
-    // 10. AYARLAR PENCERESİ (Tema, Sistem Talimatı, Canlı Arama, Yedekleme & Hızlı Butonlar)
+    // 12. AYARLAR PENCERESİ
     if (showSettingsDialog) {
         var tempKey by remember { mutableStateOf(apiKey) }
         var tempModel by remember { mutableStateOf(selectedModel) }
@@ -1874,6 +2304,8 @@ fun LauncherHomeScreen() {
         var tempAutoSpeak by remember { mutableStateOf(autoSpeak) }
         var tempWallpaper by remember { mutableStateOf(useWallpaper) }
         var tempWebSearch by remember { mutableStateOf(enableWebSearch) }
+        var tempShowWordCard by remember { mutableStateOf(showWordCard) }
+        var tempWordLang by remember { mutableStateOf(wordLangFilter) }
 
         var newChipLabel by remember { mutableStateOf("") }
         var newChipPrompt by remember { mutableStateOf("") }
@@ -1952,6 +2384,33 @@ fun LauncherHomeScreen() {
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
 
+                    Text("📖 Günlük Kelime Kartı Dili:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Tümü", "İngilizce", "Latince", "Farsça").forEach { lang ->
+                            Surface(
+                                color = if (tempWordLang == lang) theme.primaryAccent else theme.surfaceBg,
+                                shape = CircleShape,
+                                modifier = Modifier.clickable { tempWordLang = lang }
+                            ) {
+                                Text(
+                                    text = lang,
+                                    color = if (tempWordLang == lang) Color.White else theme.textPrimary,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("Günlük Kelime Kartını Göster", color = theme.textPrimary, fontSize = 12.sp)
+                        Switch(checked = tempShowWordCard, onCheckedChange = { tempShowWordCard = it })
+                    }
+
                     Text("Model Seçimi:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     FREE_TIER_MODELS.forEach { option ->
                         Row(
@@ -2027,6 +2486,7 @@ fun LauncherHomeScreen() {
                                     webShortcuts = loadWebShortcuts(prefs)
                                     quickChips = loadQuickChips(prefs)
                                     notesList = loadNotes(prefs)
+                                    favoriteContacts = loadFavoriteContacts(prefs)
                                     pinnedPackages = prefs.getStringSet("pinned_apps", emptySet()) ?: emptySet()
                                     Toast.makeText(context, "✅ Yedek başarıyla geri yüklendi", Toast.LENGTH_SHORT).show()
                                 } else {
@@ -2117,6 +2577,8 @@ fun LauncherHomeScreen() {
                     autoSpeak = tempAutoSpeak
                     useWallpaper = tempWallpaper
                     enableWebSearch = tempWebSearch
+                    showWordCard = tempShowWordCard
+                    wordLangFilter = tempWordLang
                     prefs.edit()
                         .putString("gemini_api_key", apiKey)
                         .putString("gemini_model", selectedModel)
@@ -2126,6 +2588,8 @@ fun LauncherHomeScreen() {
                         .putBoolean("auto_speak", autoSpeak)
                         .putBoolean("use_wallpaper", useWallpaper)
                         .putBoolean("enable_web_search", enableWebSearch)
+                        .putBoolean("show_word_card", showWordCard)
+                        .putString("word_lang_filter", wordLangFilter)
                         .apply()
                     showSettingsDialog = false
                     Toast.makeText(context, "Ayarlar Kaydedildi", Toast.LENGTH_SHORT).show()
@@ -2143,6 +2607,142 @@ fun LauncherHomeScreen() {
 }
 
 // YARDIMCI FONKSİYONLAR
+
+fun evaluateSimpleMath(expr: String): Double? {
+    return try {
+        object : Any() {
+            var pos = -1
+            var ch = 0
+            fun nextChar() {
+                ch = if (++pos < expr.length) expr[pos].code else -1
+            }
+            fun eat(charToEat: Int): Boolean {
+                while (ch == ' '.code) nextChar()
+                if (ch == charToEat) {
+                    nextChar()
+                    return true
+                }
+                return false
+            }
+            fun parse(): Double {
+                nextChar()
+                val x = parseExpression()
+                if (pos < expr.length) throw RuntimeException("Unexpected")
+                return x
+            }
+            fun parseExpression(): Double {
+                var x = parseTerm()
+                while (true) {
+                    when {
+                        eat('+'.code) -> x += parseTerm()
+                        eat('-'.code) -> x -= parseTerm()
+                        else -> return x
+                    }
+                }
+            }
+            fun parseTerm(): Double {
+                var x = parseFactor()
+                while (true) {
+                    when {
+                        eat('*'.code) -> x *= parseFactor()
+                        eat('/'.code) -> x /= parseFactor()
+                        else -> return x
+                    }
+                }
+            }
+            fun parseFactor(): Double {
+                if (eat('+'.code)) return parseFactor()
+                if (eat('-'.code)) return -parseFactor()
+                var x: Double
+                val startPos = pos
+                if (eat('('.code)) {
+                    x = parseExpression()
+                    eat(')'.code)
+                } else if (ch in '0'.code..'9'.code || ch == '.'.code) {
+                    while (ch in '0'.code..'9'.code || ch == '.'.code) nextChar()
+                    x = expr.substring(startPos, pos).toDouble()
+                } else {
+                    throw RuntimeException("Unexpected")
+                }
+                return x
+            }
+        }.parse()
+    } catch (e: Exception) {
+        null
+    }
+}
+
+suspend fun extractDocumentFromUri(context: Context, uri: Uri): AttachedDocument? = withContext(Dispatchers.IO) {
+    try {
+        var fileName = "belge"
+        context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+            val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (cursor.moveToFirst() && nameIdx >= 0) {
+                fileName = cursor.getString(nameIdx) ?: "belge"
+            }
+        }
+        val mime = context.contentResolver.getType(uri) ?: ""
+        if (mime == "application/pdf" || fileName.lowercase(Locale.US).endsWith(".pdf")) {
+            val pfd = context.contentResolver.openFileDescriptor(uri, "r") ?: return@withContext null
+            val pagesBase64 = mutableListOf<String>()
+            pfd.use { descriptor ->
+                PdfRenderer(descriptor).use { renderer ->
+                    val maxPages = minOf(renderer.pageCount, 4)
+                    for (i in 0 until maxPages) {
+                        renderer.openPage(i).use { page ->
+                            val scale = 1.5f
+                            val w = (page.width * scale).toInt().coerceAtMost(1200)
+                            val h = (page.height * scale).toInt().coerceAtMost(1600)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            Canvas(bmp).drawColor(android.graphics.Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            pagesBase64.add(bitmapToBase64(bmp))
+                            bmp.recycle()
+                        }
+                    }
+                }
+            }
+            if (pagesBase64.isEmpty()) null else AttachedDocument(fileName, null, pagesBase64)
+        } else {
+            val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
+            if (text.isBlank()) null else AttachedDocument(fileName, text, emptyList())
+        }
+    } catch (e: Exception) {
+        null
+    }
+}
+
+fun resolvePickedContact(context: Context, contactUri: Uri): ContactMatch? {
+    return try {
+        context.contentResolver.query(contactUri, null, null, null, null)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val idIdx = cursor.getColumnIndex(ContactsContract.Contacts._ID)
+                val nameIdx = cursor.getColumnIndex(ContactsContract.Contacts.DISPLAY_NAME)
+                val contactId = if (idIdx >= 0) cursor.getString(idIdx) else return null
+                val name = if (nameIdx >= 0) cursor.getString(nameIdx) ?: "Kişi" else "Kişi"
+
+                context.contentResolver.query(
+                    ContactsContract.CommonDataKinds.Phone.CONTENT_URI,
+                    arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER),
+                    "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?",
+                    arrayOf(contactId),
+                    null
+                )?.use { phoneCursor ->
+                    if (phoneCursor.moveToFirst()) {
+                        val numIdx = phoneCursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                        val phone = if (numIdx >= 0) phoneCursor.getString(numIdx)?.trim() ?: "" else ""
+                        if (phone.isNotEmpty()) {
+                            return ContactMatch(name, phone)
+                        }
+                    }
+                }
+            }
+        }
+        null
+    } catch (e: Exception) {
+        null
+    }
+}
 
 fun formatPhoneForWhatsApp(rawPhone: String): String {
     var digits = rawPhone.replace(Regex("[^0-9]"), "")
@@ -2215,6 +2815,31 @@ fun findContactByName(context: Context, queryName: String): ContactMatch? {
     }
 }
 
+fun saveFavoriteContacts(prefs: android.content.SharedPreferences, list: List<FavoriteContact>) {
+    val arr = JSONArray()
+    list.forEach {
+        arr.put(JSONObject().apply {
+            put("id", it.id)
+            put("name", it.name)
+            put("phoneNumber", it.phoneNumber)
+        })
+    }
+    prefs.edit().putString("favorite_contacts_json", arr.toString()).apply()
+}
+
+fun loadFavoriteContacts(prefs: android.content.SharedPreferences): List<FavoriteContact> {
+    val raw = prefs.getString("favorite_contacts_json", null) ?: return emptyList()
+    return try {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { i ->
+            val obj = arr.getJSONObject(i)
+            FavoriteContact(obj.getString("id"), obj.getString("name"), obj.getString("phoneNumber"))
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
 fun exportBackupJson(prefs: android.content.SharedPreferences): String {
     return JSONObject().apply {
         put("aihub_backup_v1", true)
@@ -2226,6 +2851,7 @@ fun exportBackupJson(prefs: android.content.SharedPreferences): String {
         put("web_shortcuts_json", prefs.getString("web_shortcuts_json", "[]"))
         put("quick_chips_json", prefs.getString("quick_chips_json", "[]"))
         put("notes_json", prefs.getString("notes_json", "[]"))
+        put("favorite_contacts_json", prefs.getString("favorite_contacts_json", "[]"))
         put("pinned_apps", JSONArray(prefs.getStringSet("pinned_apps", emptySet())?.toList() ?: emptyList<String>()))
     }.toString()
 }
@@ -2250,6 +2876,7 @@ fun importBackupJson(prefs: android.content.SharedPreferences, jsonStr: String):
             .putString("web_shortcuts_json", obj.optString("web_shortcuts_json", "[]"))
             .putString("quick_chips_json", obj.optString("quick_chips_json", "[]"))
             .putString("notes_json", obj.optString("notes_json", "[]"))
+            .putString("favorite_contacts_json", obj.optString("favorite_contacts_json", "[]"))
             .putStringSet("pinned_apps", pinnedSet)
             .putBoolean("defaults_seeded_v2", true)
             .apply()
@@ -2413,6 +3040,7 @@ fun saveChatHistory(prefs: android.content.SharedPreferences, messages: List<Cha
             put("isUser", it.isUser)
             put("isSystem", it.isSystem)
             put("hasImage", it.hasImage)
+            if (it.attachmentName != null) put("attachmentName", it.attachmentName)
         })
     }
     prefs.edit().putString("chat_history_json", arr.toString()).apply()
@@ -2428,7 +3056,8 @@ fun loadChatHistory(prefs: android.content.SharedPreferences): List<ChatMessage>
                 text = obj.getString("text"),
                 isUser = obj.getBoolean("isUser"),
                 isSystem = obj.optBoolean("isSystem", false),
-                hasImage = obj.optBoolean("hasImage", false)
+                hasImage = obj.optBoolean("hasImage", false),
+                attachmentName = obj.optString("attachmentName", "").ifBlank { null }
             )
         }
     } catch (e: Exception) {
@@ -2462,7 +3091,9 @@ suspend fun callGeminiApiMultimodal(
     model: String,
     systemInstructionText: String,
     history: List<ChatMessage>,
+    latestOverridePrompt: String,
     imageBitmap: Bitmap?,
+    pdfPagesBase64: List<String>,
     useGoogleSearch: Boolean
 ): String = withContext(Dispatchers.IO) {
     try {
@@ -2477,9 +3108,10 @@ suspend fun callGeminiApiMultimodal(
 
         filteredHistory.forEachIndexed { index, msg ->
             val partsArray = JSONArray()
-            partsArray.put(JSONObject().put("text", msg.text))
+            val isLatestUser = (index == filteredHistory.lastIndex && msg.isUser)
+            partsArray.put(JSONObject().put("text", if (isLatestUser) latestOverridePrompt else msg.text))
 
-            if (index == filteredHistory.lastIndex && msg.isUser && imageBitmap != null) {
+            if (isLatestUser && imageBitmap != null) {
                 val base64Data = bitmapToBase64(imageBitmap)
                 partsArray.put(
                     JSONObject().put(
@@ -2490,6 +3122,20 @@ suspend fun callGeminiApiMultimodal(
                         }
                     )
                 )
+            }
+
+            if (isLatestUser && pdfPagesBase64.isNotEmpty()) {
+                pdfPagesBase64.forEach { pageB64 ->
+                    partsArray.put(
+                        JSONObject().put(
+                            "inlineData",
+                            JSONObject().apply {
+                                put("mimeType", "image/jpeg")
+                                put("data", pageB64)
+                            }
+                        )
+                    )
+                }
             }
 
             contentsArray.put(JSONObject().apply {
