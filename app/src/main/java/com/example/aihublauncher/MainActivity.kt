@@ -63,7 +63,6 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FlashlightOff
 import androidx.compose.material.icons.filled.FlashlightOn
 import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -141,6 +140,119 @@ data class QuickPromptChip(
     val label: String,
     val promptText: String,
     val sendImmediately: Boolean
+)
+
+data class ContactMatch(
+    val name: String,
+    val phoneNumber: String
+)
+
+data class AppThemeColors(
+    val id: String,
+    val name: String,
+    val previewColor: Color,
+    val bgTop: Color,
+    val bgMid: Color,
+    val bgBottom: Color,
+    val cardBg: Color,
+    val surfaceBg: Color,
+    val primaryAccent: Color,
+    val secondaryAccent: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val borderColor: Color,
+    val userBubble: Color,
+    val aiBubble: Color,
+    val isLight: Boolean = false
+)
+
+val APP_THEMES = listOf(
+    AppThemeColors(
+        id = "light",
+        name = "☀️ Aydınlık Beyaz (Ferah)",
+        previewColor = Color(0xFFF8FAFC),
+        bgTop = Color(0xFFF1F5F9),
+        bgMid = Color(0xFFFFFFFF),
+        bgBottom = Color(0xFFE2E8F0),
+        cardBg = Color(0xFFFFFFFF),
+        surfaceBg = Color(0xFFE2E8F0),
+        primaryAccent = Color(0xFF2563EB),
+        secondaryAccent = Color(0xFF0284C7),
+        textPrimary = Color(0xFF0F172A),
+        textSecondary = Color(0xFF475569),
+        borderColor = Color(0xFFCBD5E1),
+        userBubble = Color(0xFF2563EB),
+        aiBubble = Color(0xFFF1F5F9),
+        isLight = true
+    ),
+    AppThemeColors(
+        id = "ocean",
+        name = "🌊 Okyanus Mavisi",
+        previewColor = Color(0xFF0C4A6E),
+        bgTop = Color(0xFF082F49),
+        bgMid = Color(0xFF0C4A6E),
+        bgBottom = Color(0xFF082F49),
+        cardBg = Color(0xFF075985),
+        surfaceBg = Color(0xFF0369A1),
+        primaryAccent = Color(0xFF38BDF8),
+        secondaryAccent = Color(0xFF7DD3FC),
+        textPrimary = Color(0xFFF0F9FF),
+        textSecondary = Color(0xFFBAE6FD),
+        borderColor = Color(0xFF0284C7),
+        userBubble = Color(0xFF0284C7),
+        aiBubble = Color(0xFF075985)
+    ),
+    AppThemeColors(
+        id = "emerald",
+        name = "🌿 Zümrüt Yeşili",
+        previewColor = Color(0xFF065F46),
+        bgTop = Color(0xFF022C22),
+        bgMid = Color(0xFF064E3B),
+        bgBottom = Color(0xFF022C22),
+        cardBg = Color(0xFF065F46),
+        surfaceBg = Color(0xFF047857),
+        primaryAccent = Color(0xFF34D399),
+        secondaryAccent = Color(0xFF6EE7B7),
+        textPrimary = Color(0xFFECFDF5),
+        textSecondary = Color(0xFFA7F3D0),
+        borderColor = Color(0xFF059669),
+        userBubble = Color(0xFF059669),
+        aiBubble = Color(0xFF065F46)
+    ),
+    AppThemeColors(
+        id = "sunset",
+        name = "🌅 Gün Batımı Moru",
+        previewColor = Color(0xFF581C87),
+        bgTop = Color(0xFF2E1065),
+        bgMid = Color(0xFF4C1D95),
+        bgBottom = Color(0xFF3B0764),
+        cardBg = Color(0xFF5B21B6),
+        surfaceBg = Color(0xFF6D28D9),
+        primaryAccent = Color(0xFFF472B6),
+        secondaryAccent = Color(0xFFFBCFE8),
+        textPrimary = Color(0xFFFAF5FF),
+        textSecondary = Color(0xFFE9D5FF),
+        borderColor = Color(0xFF7C3AED),
+        userBubble = Color(0xFFDB2777),
+        aiBubble = Color(0xFF5B21B6)
+    ),
+    AppThemeColors(
+        id = "midnight",
+        name = "🌑 Klasik Gece",
+        previewColor = Color(0xFF1E293B),
+        bgTop = Color(0xFF090D16),
+        bgMid = Color(0xFF111827),
+        bgBottom = Color(0xFF090D16),
+        cardBg = Color(0xFF1E293B),
+        surfaceBg = Color(0xFF1E293B),
+        primaryAccent = Color(0xFF3B82F6),
+        secondaryAccent = Color(0xFF38BDF8),
+        textPrimary = Color(0xFFFFFFFF),
+        textSecondary = Color(0xFF94A3B8),
+        borderColor = Color(0xFF334155),
+        userBubble = Color(0xFF2563EB),
+        aiBubble = Color(0xFF1E293B)
+    )
 )
 
 val FREE_TIER_MODELS = listOf(
@@ -224,6 +336,9 @@ fun LauncherHomeScreen() {
     var selectedModel by remember {
         mutableStateOf(prefs.getString("gemini_model", "gemini-2.5-flash-lite") ?: "gemini-2.5-flash-lite")
     }
+    var selectedThemeId by remember {
+        mutableStateOf(prefs.getString("app_theme_id", "ocean") ?: "ocean")
+    }
     var cityName by remember { mutableStateOf(prefs.getString("weather_city", "Ankara") ?: "Ankara") }
     var autoSpeak by remember { mutableStateOf(prefs.getBoolean("auto_speak", false)) }
     var useWallpaper by remember { mutableStateOf(prefs.getBoolean("use_wallpaper", false)) }
@@ -231,6 +346,10 @@ fun LauncherHomeScreen() {
     var isGridExpanded by remember { mutableStateOf(prefs.getBoolean("grid_expanded", true)) }
     var selectedCategory by remember { mutableStateOf("Tümü") }
     var isFlashlightOn by remember { mutableStateOf(false) }
+
+    val theme = remember(selectedThemeId) {
+        APP_THEMES.find { it.id == selectedThemeId } ?: APP_THEMES[1]
+    }
 
     var showAppDrawer by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
@@ -241,6 +360,7 @@ fun LauncherHomeScreen() {
     var chatInput by remember { mutableStateOf("") }
     var attachedBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isLoading by remember { mutableStateOf(false) }
+    var pendingContactSearch by remember { mutableStateOf<String?>(null) }
 
     // Hava Durumu & Saat & Pil
     var currentTime by remember { mutableStateOf("") }
@@ -260,7 +380,7 @@ fun LauncherHomeScreen() {
             } else {
                 add(
                     ChatMessage(
-                        "✨ AI Hub v4 Hazır!\n• '05xx... ara', 'Saat 08:30 alarm kur' veya '15 dk zamanlayıcı kur' diyebilirsin\n• Canlı Google araması ve yanıt kopyala/paylaş aktif.",
+                        "✨ AI Hub v5 Hazır!\n• ⚙️ Ayarlar'dan 5 farklı tema rengi (Aydınlık Beyaz dahil) seçebilirsin\n• Üst başlıktan hava durumu, pil ve tüm araçlara tek dokunuşla erişebilirsin.",
                         isUser = false,
                         isSystem = true
                     )
@@ -275,7 +395,7 @@ fun LauncherHomeScreen() {
         while (true) {
             val now = Date()
             currentTime = SimpleDateFormat("HH:mm", Locale("tr")).format(now)
-            currentDate = SimpleDateFormat("d MMM EEE", Locale("tr")).format(now)
+            currentDate = SimpleDateFormat("d MMMM EEE", Locale("tr")).format(now)
             val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
             batteryLevel = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             delay(15000)
@@ -374,11 +494,39 @@ fun LauncherHomeScreen() {
         saveChatHistory(prefs, chatMessages)
     }
 
-    // Yerel Cihaz Komutları İşleyicisi (Arama, Alarm, Zamanlayıcı)
+    fun findAndDialContact(contactName: String) {
+        val match = findContactByName(context, contactName)
+        if (match != null) {
+            val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(match.phoneNumber)}")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            try {
+                context.startActivity(dialIntent)
+                addMessageAndSave(ChatMessage("📞 ${match.name} (${match.phoneNumber}) arama ekranına yazıldı.", isUser = false))
+            } catch (e: Exception) {
+                addMessageAndSave(ChatMessage("⚠️ Arama ekranı açılamadı: ${e.localizedMessage}", isUser = false))
+            }
+        } else {
+            addMessageAndSave(ChatMessage("🔍 Rehberde \"$contactName\" adında kayıtlı numara bulunamadı.", isUser = false))
+        }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val nameToSearch = pendingContactSearch
+        pendingContactSearch = null
+        if (granted && !nameToSearch.isNullOrBlank()) {
+            findAndDialContact(nameToSearch)
+        } else {
+            addMessageAndSave(ChatMessage("⚠️ Kişiyi rehberden bulabilmem için Rehber (Kişiler) izni vermelisiniz.", isUser = false))
+        }
+    }
+
     fun tryExecuteDeviceCommand(query: String): Boolean {
         val lower = query.lowercase(Locale("tr")).trim()
 
-        // 1. Zamanlayıcı ("15 dakika zamanlayıcı kur", "10 dk sayaç")
+        // 1. Zamanlayıcı
         if (lower.contains("zamanlayıcı") || lower.contains("sayaç") || lower.contains("geri sayım")) {
             val numMatch = Regex("(\\d+)").find(lower)
             val value = numMatch?.groupValues?.get(1)?.toIntOrNull()
@@ -388,69 +536,98 @@ fun LauncherHomeScreen() {
                     putExtra(AlarmClock.EXTRA_LENGTH, seconds)
                     putExtra(AlarmClock.EXTRA_MESSAGE, "AI Hub Zamanlayıcı")
                     putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 return try {
                     context.startActivity(timerIntent)
-                    addMessageAndSave(ChatMessage("⏱️ $value ${if (lower.contains("sn") || lower.contains("saniye")) "saniye" else "dakika"} zamanlayıcı ayarlanıyor...", isUser = false))
+                    addMessageAndSave(ChatMessage("⏱️ $value ${if (lower.contains("sn") || lower.contains("saniye")) "saniye" else "dakika"} zamanlayıcı açıldı.", isUser = false))
                     true
                 } catch (e: Exception) {
-                    false
+                    val clockApp = allApps.find {
+                        val l = it.label.lowercase(Locale("tr"))
+                        l == "saat" || l == "clock" || it.packageName.contains("clock") || it.packageName.contains("deskclock")
+                    }
+                    if (clockApp != null) {
+                        launchApp(clockApp.packageName)
+                        addMessageAndSave(ChatMessage("⏱️ Saat uygulaması açıldı.", isUser = false))
+                    } else {
+                        addMessageAndSave(ChatMessage("⚠️ Zamanlayıcı açılamadı: ${e.localizedMessage}", isUser = false))
+                    }
+                    true
                 }
             }
         }
 
-        // 2. Alarm Kurma ("07:30 alarm kur", "saat 8 15 e alarm kur")
+        // 2. Alarm Kurma
         if (lower.contains("alarm")) {
             val timeMatch = Regex("(\\d{1,2})[:.\\s](\\d{2})").find(lower)
-            val hourOnlyMatch = Regex("saat\\s+(\\d{1,2})").find(lower)
+            val hourOnlyMatch = Regex("(?:saat\\s+)?(\\d{1,2})").find(lower)
 
             val hour = timeMatch?.groupValues?.get(1)?.toIntOrNull()
                 ?: hourOnlyMatch?.groupValues?.get(1)?.toIntOrNull()
             val minute = timeMatch?.groupValues?.get(2)?.toIntOrNull() ?: 0
 
             if (hour != null && hour in 0..23 && minute in 0..59) {
+                val formatted = String.format(Locale.US, "%02d:%02d", hour, minute)
                 val alarmIntent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
                     putExtra(AlarmClock.EXTRA_HOUR, hour)
                     putExtra(AlarmClock.EXTRA_MINUTES, minute)
                     putExtra(AlarmClock.EXTRA_MESSAGE, "AI Hub Alarm")
                     putExtra(AlarmClock.EXTRA_SKIP_UI, false)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 return try {
                     context.startActivity(alarmIntent)
-                    val formatted = String.format(Locale.US, "%02d:%02d", hour, minute)
                     addMessageAndSave(ChatMessage("⏰ $formatted için alarm ekranı açıldı.", isUser = false))
                     true
                 } catch (e: Exception) {
-                    false
+                    val clockApp = allApps.find {
+                        val l = it.label.lowercase(Locale("tr"))
+                        l == "saat" || l == "clock" || it.packageName.contains("clock") || it.packageName.contains("deskclock")
+                    }
+                    if (clockApp != null) {
+                        launchApp(clockApp.packageName)
+                        addMessageAndSave(ChatMessage("⏰ Saat uygulaması açıldı ($formatted için ayarlayabilirsiniz).", isUser = false))
+                    } else {
+                        addMessageAndSave(ChatMessage("⚠️ Alarm açılamadı: ${e.localizedMessage}", isUser = false))
+                    }
+                    true
                 }
             }
         }
 
-        // 3. Telefon Araması ("0555... ara" veya "Ahmet'i ara")
+        // 3. Telefon Araması
         if (lower.endsWith(" ara") || lower.contains(" numarasını ara")) {
             val digits = query.replace(Regex("[^0-9+]"), "")
             if (digits.length >= 3) {
-                val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits"))
-                context.startActivity(dialIntent)
-                addMessageAndSave(ChatMessage("📞 $digits aranıyor...", isUser = false))
-                return true
+                return try {
+                    val dialIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(dialIntent)
+                    addMessageAndSave(ChatMessage("📞 $digits arama ekranına yazıldı.", isUser = false))
+                    true
+                } catch (e: Exception) {
+                    addMessageAndSave(ChatMessage("⚠️ Arama ekranı açılamadı: ${e.localizedMessage}", isUser = false))
+                    true
+                }
             } else {
                 val contactName = query
                     .replace(Regex("(?i)(numarasını\\s+ara|ara)$"), "")
-                    .replace(Regex("(?i)('i|'ı|'u|'ü|'yi|'yı|'yu|'yü)$"), "")
+                    .replace(Regex("(?i)('i|'ı|'u|'ü|'yi|'yı|'yu|'yü|’i|’ı|’u|’ü|’yi|’yı|’yu|’yü)$"), "")
                     .trim()
                 if (contactName.isNotEmpty()) {
-                    val searchContactIntent = Intent(Intent.ACTION_SEARCH).apply {
-                        setPackage("com.android.contacts")
-                        putExtra("query", contactName)
+                    val hasContactsPerm = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.READ_CONTACTS
+                    ) == PackageManager.PERMISSION_GRANTED
+
+                    if (hasContactsPerm) {
+                        findAndDialContact(contactName)
+                    } else {
+                        pendingContactSearch = contactName
+                        contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                     }
-                    try {
-                        context.startActivity(searchContactIntent)
-                    } catch (e: Exception) {
-                        val fallback = Intent(Intent.ACTION_DIAL)
-                        context.startActivity(fallback)
-                    }
-                    addMessageAndSave(ChatMessage("📞 Rehberde \"$contactName\" aranıyor...", isUser = false))
                     return true
                 }
             }
@@ -459,7 +636,6 @@ fun LauncherHomeScreen() {
         return false
     }
 
-    // Kamera & Galeri Başlatıcıları
     val cameraLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicturePreview()
     ) { bitmap ->
@@ -481,7 +657,6 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // Mesaj, Görsel veya Sesli Komut İşleyici
     fun handleUserQuery(rawQuery: String) {
         val currentImage = attachedBitmap
         val query = rawQuery.trim().ifEmpty { if (currentImage != null) "Bu görseli analiz et ve önemli kısımları açıkla." else "" }
@@ -492,7 +667,6 @@ fun LauncherHomeScreen() {
 
         val lower = query.lowercase(Locale("tr"))
 
-        // 1. Hızlı Not Kaydetme
         if (currentImage == null && (lower.startsWith("not al") || lower.startsWith("not ekle") || lower.startsWith("kaydet:"))) {
             val noteContent = query.replaceFirst(Regex("^(not al|not ekle|kaydet)\\s*:?\\s*", RegexOption.IGNORE_CASE), "").trim()
             if (noteContent.isNotEmpty()) {
@@ -504,12 +678,10 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 2. Telefon Arama / Alarm / Zamanlayıcı Komutları
         if (currentImage == null && tryExecuteDeviceCommand(query)) {
             return
         }
 
-        // 3. Doğal Dille Site / Uygulama Açma
         val isOpenCommand = currentImage == null && (lower.contains("aç") || lower.contains("başlat") || lower.contains("gir"))
 
         val matchedWeb = if (isOpenCommand) {
@@ -532,9 +704,8 @@ fun LauncherHomeScreen() {
             return
         }
 
-        // 4. Gemini API'ye Sor (Canlı Arama + Görsel + Sohbet Geçmişi)
         if (apiKey.isBlank()) {
-            addMessageAndSave(ChatMessage("⚠️ Önce sağ üstteki ⚙️ simgesinden Gemini API anahtarını girmelisin.", isUser = false, isSystem = true))
+            addMessageAndSave(ChatMessage("⚠️ Önce ⚙️ Ayarlar simgesinden Gemini API anahtarını girmelisin.", isUser = false, isSystem = true))
             showSettingsDialog = true
             return
         }
@@ -559,7 +730,6 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // Ses Tanıma Başlatıcısı
     val speechLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -606,11 +776,11 @@ fun LauncherHomeScreen() {
         }
     }
 
-    // ANA EKRAN KAPSAYICISI
+    // ANA EKRAN KAPSAYICISI (Tema Renkleri ve Duvar Kağıdı Destekli)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF090D16))
+            .background(theme.bgTop)
     ) {
         if (wallpaperDrawable != null) {
             Image(
@@ -619,7 +789,7 @@ fun LauncherHomeScreen() {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .fillMaxSize()
-                    .alpha(0.28f)
+                    .alpha(0.30f)
             )
         }
 
@@ -629,108 +799,166 @@ fun LauncherHomeScreen() {
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color(0xD9090D16),
-                            Color(0xCC111827),
-                            Color(0xE6090D16)
+                            theme.bgTop.copy(alpha = if (wallpaperDrawable != null) 0.82f else 1f),
+                            theme.bgMid.copy(alpha = if (wallpaperDrawable != null) 0.78f else 1f),
+                            theme.bgBottom.copy(alpha = if (wallpaperDrawable != null) 0.85f else 1f)
                         )
                     )
                 )
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            // 1. ÜST BAR (Saat, Hava Durumu, Pil + El Feneri, Wi-Fi, Notlar, Web, Uygulamalar, Ayarlar)
-            Row(
+            // 1. TAM GENİŞLİKTE YAYILAN ÇİFT KATMANLI ÜST BAŞLIK
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .background(theme.cardBg.copy(alpha = 0.85f))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column {
+                // Üst Satır: Sol Tarafta Saat & Tarih, Sağ Tarafta Hava Durumu ve Batarya Göstergesi
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(currentTime, color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = currentTime,
+                            color = theme.textPrimary,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = currentDate,
+                            color = theme.textSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Hava Durumu Hapı
                         Surface(
-                            color = Color(0xFF1E293B),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.clickable { showSettingsDialog = true }
+                            color = theme.surfaceBg,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .border(1.dp, theme.borderColor, CircleShape)
+                                .clickable { showSettingsDialog = true }
                         ) {
                             Text(
-                                text = weatherText,
-                                color = Color(0xFFBAE6FD),
-                                fontSize = 10.sp,
+                                text = "$cityName $weatherText",
+                                color = theme.textPrimary,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Surface(color = Color(0xFF1E293B), shape = RoundedCornerShape(8.dp)) {
+
+                        // Batarya Hapı
+                        Surface(
+                            color = theme.surfaceBg,
+                            shape = CircleShape,
+                            modifier = Modifier.border(1.dp, theme.borderColor, CircleShape)
+                        ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     Icons.Default.BatteryChargingFull,
                                     contentDescription = null,
-                                    tint = if (batteryLevel > 20) Color(0xFF4ADE80) else Color(0xFFF87171),
-                                    modifier = Modifier.size(11.dp)
+                                    tint = if (batteryLevel > 20) Color(0xFF22C55E) else Color(0xFFEF4444),
+                                    modifier = Modifier.size(13.dp)
                                 )
-                                Text("%$batteryLevel", color = Color(0xFFCBD5E1), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Spacer(modifier = Modifier.width(2.dp))
+                                Text(
+                                    text = "%$batteryLevel",
+                                    color = theme.textPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
-                    Text("$currentDate • $cityName", color = Color(0xFF94A3B8), fontSize = 10.sp)
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    // El Feneri
-                    IconButton(
-                        onClick = { toggleFlashlight() },
+                // Alt Satır: Tüm Başlık Genişliğine Eşit Yayılan Hızlı Araç İkonları
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // 1. El Feneri
+                    Box(
                         modifier = Modifier
-                            .size(33.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(if (isFlashlightOn) Color(0xFFFACC15) else Color(0xFF1E293B))
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (isFlashlightOn) Color(0xFFFACC15) else theme.surfaceBg)
+                            .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
+                            .clickable { toggleFlashlight() },
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = if (isFlashlightOn) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff,
                             contentDescription = "El Feneri",
-                            tint = if (isFlashlightOn) Color.Black else Color(0xFFCBD5E1),
-                            modifier = Modifier.size(17.dp)
+                            tint = if (isFlashlightOn) Color.Black else theme.textPrimary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
-                    // Wi-Fi Ayarları
-                    IconButton(
-                        onClick = {
-                            try {
-                                context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Wi-Fi ayarları açılamadı", Toast.LENGTH_SHORT).show()
-                            }
-                        },
+                    // 2. Wi-Fi
+                    Box(
                         modifier = Modifier
-                            .size(33.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color(0xFF1E293B))
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.surfaceBg)
+                            .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
+                            .clickable {
+                                try {
+                                    context.startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+                                } catch (e: Exception) {
+                                    Toast.makeText(context, "Wi-Fi ayarları açılamadı", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Wifi, contentDescription = "Wi-Fi", tint = Color(0xFF38BDF8), modifier = Modifier.size(17.dp))
+                        Icon(
+                            Icons.Default.Wifi,
+                            contentDescription = "Wi-Fi",
+                            tint = theme.secondaryAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
 
-                    // Notlarım
-                    Box {
-                        IconButton(
-                            onClick = { showNotesDialog = true },
-                            modifier = Modifier
-                                .size(33.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(Color(0xFF1E293B))
-                        ) {
-                            Icon(Icons.Default.EditNote, contentDescription = "Notlarım", tint = Color(0xFFFACC15), modifier = Modifier.size(18.dp))
-                        }
+                    // 3. Notlarım (Rozetli)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.surfaceBg)
+                            .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
+                            .clickable { showNotesDialog = true },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Default.EditNote,
+                            contentDescription = "Notlarım",
+                            tint = Color(0xFFF59E0B),
+                            modifier = Modifier.size(20.dp)
+                        )
                         if (notesList.isNotEmpty()) {
                             Box(
                                 modifier = Modifier
                                     .align(Alignment.TopEnd)
+                                    .padding(2.dp)
                                     .size(14.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFEF4444)),
@@ -741,49 +969,75 @@ fun LauncherHomeScreen() {
                         }
                     }
 
-                    IconButton(
-                        onClick = { showAppDrawer = true },
+                    // 4. Uygulamalar Çekmecesi
+                    Box(
                         modifier = Modifier
-                            .size(33.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color(0xFF1E293B))
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.surfaceBg)
+                            .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
+                            .clickable { showAppDrawer = true },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Apps, contentDescription = "Uygulamalar", tint = Color(0xFF60A5FA), modifier = Modifier.size(17.dp))
+                        Icon(
+                            Icons.Default.Apps,
+                            contentDescription = "Uygulamalar",
+                            tint = theme.primaryAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
 
-                    IconButton(
-                        onClick = {
-                            tts?.stop()
-                            chatMessages.clear()
-                            addMessageAndSave(ChatMessage("🧹 Sohbet temizlendi.", isUser = false, isSystem = true))
-                        },
+                    // 5. Sohbeti Temizle
+                    Box(
                         modifier = Modifier
-                            .size(33.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color(0xFF1E293B))
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.surfaceBg)
+                            .border(1.dp, theme.borderColor, RoundedCornerShape(10.dp))
+                            .clickable {
+                                tts?.stop()
+                                chatMessages.clear()
+                                addMessageAndSave(ChatMessage("🧹 Sohbet temizlendi.", isUser = false, isSystem = true))
+                            },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Delete, contentDescription = "Temizle", tint = Color(0xFF94A3B8), modifier = Modifier.size(17.dp))
+                        Icon(
+                            Icons.Default.Delete,
+                            contentDescription = "Temizle",
+                            tint = theme.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
 
-                    IconButton(
-                        onClick = { showSettingsDialog = true },
+                    // 6. Ayarlar & Tema
+                    Box(
                         modifier = Modifier
-                            .size(33.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(Color(0xFF1E293B))
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.primaryAccent)
+                            .clickable { showSettingsDialog = true },
+                        contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Default.Settings, contentDescription = "Ayarlar", tint = Color.White, modifier = Modifier.size(17.dp))
+                        Icon(
+                            Icons.Default.Settings,
+                            contentDescription = "Ayarlar",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF1E293B))
+            HorizontalDivider(color = theme.borderColor)
 
             // 2. SABİTLENMİŞ UYGULAMALAR VE WEB KISAYOLLARI
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0x55111827))
+                    .background(theme.cardBg.copy(alpha = 0.45f))
                     .animateContentSize()
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
@@ -804,15 +1058,15 @@ fun LauncherHomeScreen() {
                     ) {
                         Text(
                             "SABİTLENENLER (${displayedApps.size + displayedWebShortcuts.size})",
-                            color = Color(0xFF94A3B8),
+                            color = theme.textSecondary,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Icon(
                             imageVector = if (isGridExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                             contentDescription = null,
-                            tint = Color(0xFF60A5FA),
+                            tint = theme.primaryAccent,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -820,14 +1074,14 @@ fun LauncherHomeScreen() {
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
                             "+ Web",
-                            color = Color(0xFF38BDF8),
+                            color = theme.secondaryAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.clickable { showAddWebDialog = true }
                         )
                         Text(
                             "+ Uygulama",
-                            color = Color(0xFF60A5FA),
+                            color = theme.primaryAccent,
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.clickable { showAppDrawer = true }
@@ -846,13 +1100,15 @@ fun LauncherHomeScreen() {
                     CATEGORIES.forEach { cat ->
                         val isSelected = selectedCategory == cat
                         Surface(
-                            color = if (isSelected) Color(0xFF2563EB) else Color(0xFF1E293B),
+                            color = if (isSelected) theme.primaryAccent else theme.surfaceBg,
                             shape = CircleShape,
-                            modifier = Modifier.clickable { selectedCategory = cat }
+                            modifier = Modifier
+                                .border(1.dp, if (isSelected) theme.primaryAccent else theme.borderColor, CircleShape)
+                                .clickable { selectedCategory = cat }
                         ) {
                             Text(
                                 text = cat,
-                                color = if (isSelected) Color.White else Color(0xFF94A3B8),
+                                color = if (isSelected) Color.White else theme.textSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -866,7 +1122,7 @@ fun LauncherHomeScreen() {
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .border(1.dp, Color(0xFF334155), RoundedCornerShape(14.dp))
+                            .border(1.dp, theme.borderColor, RoundedCornerShape(14.dp))
                             .clickable {
                                 if (selectedCategory == "Uygulamalar") showAppDrawer = true else showAddWebDialog = true
                             }
@@ -874,18 +1130,18 @@ fun LauncherHomeScreen() {
                         contentAlignment = Alignment.Center
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Default.Add, contentDescription = null, tint = Color(0xFF60A5FA))
+                            Icon(Icons.Default.Add, contentDescription = null, tint = theme.primaryAccent)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 if (selectedCategory == "Uygulamalar") "Henüz sabitlenmiş uygulama yok (+ Uygulama)"
                                 else "Bu kategoride kısayol yok (+ Web)",
-                                color = Color(0xFFCBD5E1),
+                                color = theme.textSecondary,
                                 fontSize = 12.sp
                             )
                         }
                     }
                 } else {
-                    val gridMaxHeight = if (isGridExpanded) 320.dp else 148.dp
+                    val gridMaxHeight = if (isGridExpanded) 310.dp else 145.dp
 
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(5),
@@ -917,7 +1173,7 @@ fun LauncherHomeScreen() {
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = app.label,
-                                    color = Color.White,
+                                    color = theme.textPrimary,
                                     fontSize = 10.sp,
                                     lineHeight = 12.sp,
                                     maxLines = 1,
@@ -945,8 +1201,8 @@ fun LauncherHomeScreen() {
                                     modifier = Modifier
                                         .size(42.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(Color(0xFF1E293B))
-                                        .border(1.dp, Color(0xFF38BDF8).copy(alpha = 0.45f), RoundedCornerShape(12.dp)),
+                                        .background(theme.surfaceBg)
+                                        .border(1.dp, theme.secondaryAccent.copy(alpha = 0.5f), RoundedCornerShape(12.dp)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(web.emoji, fontSize = 20.sp)
@@ -954,7 +1210,7 @@ fun LauncherHomeScreen() {
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = web.title,
-                                    color = Color(0xFFBAE6FD),
+                                    color = theme.textPrimary,
                                     fontSize = 10.sp,
                                     lineHeight = 12.sp,
                                     maxLines = 1,
@@ -967,9 +1223,9 @@ fun LauncherHomeScreen() {
                 }
             }
 
-            HorizontalDivider(color = Color(0xFF1E293B))
+            HorizontalDivider(color = theme.borderColor)
 
-            // 3. GEMINI SOHBET GEÇMİŞİ (Kopyala, Paylaş & Sesli Dinle Butonlu)
+            // 3. GEMINI SOHBET GEÇMİŞİ
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -990,21 +1246,36 @@ fun LauncherHomeScreen() {
                     ) {
                         Surface(
                             color = when {
-                                msg.isSystem -> Color(0x263B82F6)
-                                msg.isUser -> Color(0xFF2563EB)
-                                else -> Color(0xFF1E293B)
+                                msg.isSystem -> theme.primaryAccent.copy(alpha = 0.16f)
+                                msg.isUser -> theme.userBubble
+                                else -> theme.aiBubble
                             },
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier.widthIn(max = 315.dp)
+                            modifier = Modifier
+                                .widthIn(max = 315.dp)
+                                .border(
+                                    width = if (!msg.isUser && !msg.isSystem) 1.dp else 0.dp,
+                                    color = if (!msg.isUser && !msg.isSystem) theme.borderColor else Color.Transparent,
+                                    shape = RoundedCornerShape(16.dp)
+                                )
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                                 if (msg.hasImage) {
-                                    Text("🖼️ [Görsel Eklendi]", color = Color(0xFF93C5FD), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        "🖼️ [Görsel Eklendi]",
+                                        color = if (msg.isUser) Color.White else theme.primaryAccent,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                     Spacer(modifier = Modifier.height(3.dp))
                                 }
                                 Text(
                                     text = msg.text,
-                                    color = if (msg.isSystem) Color(0xFF93C5FD) else Color.White,
+                                    color = when {
+                                        msg.isSystem -> theme.primaryAccent
+                                        msg.isUser -> Color.White
+                                        else -> theme.textPrimary
+                                    },
                                     fontSize = if (msg.isSystem) 12.sp else 14.sp
                                 )
                                 if (!msg.isUser && !msg.isSystem) {
@@ -1017,7 +1288,7 @@ fun LauncherHomeScreen() {
                                         Icon(
                                             imageVector = Icons.Default.ContentCopy,
                                             contentDescription = "Kopyala",
-                                            tint = Color(0xFF94A3B8),
+                                            tint = theme.textSecondary,
                                             modifier = Modifier
                                                 .size(16.dp)
                                                 .clickable { copyToClipboard(msg.text) }
@@ -1026,7 +1297,7 @@ fun LauncherHomeScreen() {
                                         Icon(
                                             imageVector = Icons.Default.Share,
                                             contentDescription = "Paylaş",
-                                            tint = Color(0xFF94A3B8),
+                                            tint = theme.textSecondary,
                                             modifier = Modifier
                                                 .size(16.dp)
                                                 .clickable { shareText(msg.text) }
@@ -1035,7 +1306,7 @@ fun LauncherHomeScreen() {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                             contentDescription = "Sesli Dinle",
-                                            tint = Color(0xFF94A3B8),
+                                            tint = theme.textSecondary,
                                             modifier = Modifier
                                                 .size(18.dp)
                                                 .clickable {
@@ -1052,7 +1323,7 @@ fun LauncherHomeScreen() {
                     item {
                         Text(
                             if (enableWebSearch) "Gemini araştırıyor..." else "Gemini düşünüyor...",
-                            color = Color(0xFF94A3B8),
+                            color = theme.textSecondary,
                             fontSize = 12.sp
                         )
                     }
@@ -1063,7 +1334,7 @@ fun LauncherHomeScreen() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xCC090D16))
+                    .background(theme.bgBottom.copy(alpha = 0.85f))
                     .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 10.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1071,10 +1342,10 @@ fun LauncherHomeScreen() {
             ) {
                 quickChips.forEach { chip ->
                     Surface(
-                        color = Color(0xFF1E293B),
+                        color = theme.surfaceBg,
                         shape = CircleShape,
                         modifier = Modifier
-                            .border(1.dp, Color(0xFF334155), CircleShape)
+                            .border(1.dp, theme.borderColor, CircleShape)
                             .clickable {
                                 if (chip.sendImmediately) {
                                     handleUserQuery(chip.promptText)
@@ -1085,22 +1356,22 @@ fun LauncherHomeScreen() {
                     ) {
                         Text(
                             text = chip.label,
-                            color = Color(0xFFE2E8F0),
+                            color = theme.textPrimary,
                             fontSize = 11.sp,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
                 }
                 Surface(
-                    color = Color(0x333B82F6),
+                    color = theme.primaryAccent.copy(alpha = 0.18f),
                     shape = CircleShape,
                     modifier = Modifier
-                        .border(1.dp, Color(0xFF3B82F6), CircleShape)
+                        .border(1.dp, theme.primaryAccent, CircleShape)
                         .clickable { showSettingsDialog = true }
                 ) {
                     Text(
                         text = "+ Buton",
-                        color = Color(0xFF93C5FD),
+                        color = theme.primaryAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
@@ -1113,7 +1384,7 @@ fun LauncherHomeScreen() {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(Color(0xFF111827))
+                        .background(theme.cardBg)
                         .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1127,12 +1398,12 @@ fun LauncherHomeScreen() {
                     Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         "Görsel hazır. Sorunu yaz veya doğrudan gönder.",
-                        color = Color(0xFF93C5FD),
+                        color = theme.primaryAccent,
                         fontSize = 12.sp,
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(onClick = { attachedBitmap = null }) {
-                        Icon(Icons.Default.Close, contentDescription = "Görseli Kaldır", tint = Color(0xFFF87171))
+                        Icon(Icons.Default.Close, contentDescription = "Görseli Kaldır", tint = Color(0xFFEF4444))
                     }
                 }
             }
@@ -1141,7 +1412,7 @@ fun LauncherHomeScreen() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xE6090D16))
+                    .background(theme.bgBottom.copy(alpha = 0.92f))
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1150,9 +1421,10 @@ fun LauncherHomeScreen() {
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF1E293B))
+                        .background(theme.surfaceBg)
+                        .border(1.dp, theme.borderColor, CircleShape)
                 ) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = "Kamera", tint = Color(0xFF4ADE80), modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.CameraAlt, contentDescription = "Kamera", tint = Color(0xFF22C55E), modifier = Modifier.size(19.dp))
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 IconButton(
@@ -1160,9 +1432,10 @@ fun LauncherHomeScreen() {
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF1E293B))
+                        .background(theme.surfaceBg)
+                        .border(1.dp, theme.borderColor, CircleShape)
                 ) {
-                    Icon(Icons.Default.Image, contentDescription = "Galeri", tint = Color(0xFFC084FC), modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.Image, contentDescription = "Galeri", tint = Color(0xFFA855F7), modifier = Modifier.size(19.dp))
                 }
                 Spacer(modifier = Modifier.width(4.dp))
                 IconButton(
@@ -1170,25 +1443,26 @@ fun LauncherHomeScreen() {
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF1E293B))
+                        .background(theme.surfaceBg)
+                        .border(1.dp, theme.borderColor, CircleShape)
                 ) {
-                    Icon(Icons.Default.Mic, contentDescription = "Sesli Komut", tint = Color(0xFF38BDF8), modifier = Modifier.size(19.dp))
+                    Icon(Icons.Default.Mic, contentDescription = "Sesli Komut", tint = theme.secondaryAccent, modifier = Modifier.size(19.dp))
                 }
                 Spacer(modifier = Modifier.width(6.dp))
                 OutlinedTextField(
                     value = chatInput,
                     onValueChange = { chatInput = it },
-                    placeholder = { Text("Sor, ara veya alarm kur...", color = Color(0xFF64748B), fontSize = 13.sp) },
+                    placeholder = { Text("Sor, kişi ara veya alarm kur...", color = theme.textSecondary, fontSize = 13.sp) },
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedContainerColor = Color(0xFF111827),
-                        unfocusedContainerColor = Color(0xFF111827),
-                        focusedBorderColor = Color(0xFF3B82F6),
-                        unfocusedBorderColor = Color(0xFF1E293B)
+                        focusedTextColor = theme.textPrimary,
+                        unfocusedTextColor = theme.textPrimary,
+                        focusedContainerColor = theme.cardBg,
+                        unfocusedContainerColor = theme.cardBg,
+                        focusedBorderColor = theme.primaryAccent,
+                        unfocusedBorderColor = theme.borderColor
                     )
                 )
                 Spacer(modifier = Modifier.width(6.dp))
@@ -1201,7 +1475,7 @@ fun LauncherHomeScreen() {
                     modifier = Modifier
                         .size(42.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF3B82F6))
+                        .background(theme.primaryAccent)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
@@ -1214,18 +1488,18 @@ fun LauncherHomeScreen() {
         var newNoteInput by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showNotesDialog = false },
-            containerColor = Color(0xFF111827),
-            title = { Text("📌 Hızlı Notlarım (${notesList.size})", color = Color.White) },
+            containerColor = theme.cardBg,
+            title = { Text("📌 Hızlı Notlarım (${notesList.size})", color = theme.textPrimary) },
             text = {
                 Column(modifier = Modifier.heightIn(max = 360.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(
                             value = newNoteInput,
                             onValueChange = { newNoteInput = it },
-                            placeholder = { Text("Yeni not yaz...", fontSize = 13.sp) },
+                            placeholder = { Text("Yeni not yaz...", fontSize = 13.sp, color = theme.textSecondary) },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                            colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         IconButton(
@@ -1238,14 +1512,14 @@ fun LauncherHomeScreen() {
                             },
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(Color(0xFF2563EB))
+                                .background(theme.primaryAccent)
                         ) {
                             Icon(Icons.Default.Add, contentDescription = "Ekle", tint = Color.White)
                         }
                     }
                     Spacer(modifier = Modifier.height(10.dp))
                     if (notesList.isEmpty()) {
-                        Text("Henüz kayıtlı not yok. Sohbette 'Not al: ...' yazarak da ekleyebilirsin.", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                        Text("Henüz kayıtlı not yok. Sohbette 'Not al: ...' yazarak da ekleyebilirsin.", color = theme.textSecondary, fontSize = 12.sp)
                     } else {
                         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(notesList, key = { it.id }) { note ->
@@ -1253,18 +1527,18 @@ fun LauncherHomeScreen() {
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFF1E293B))
+                                        .background(theme.surfaceBg)
                                         .padding(10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text(note.text, color = Color.White, fontSize = 13.sp)
-                                        Text(note.date, color = Color(0xFF94A3B8), fontSize = 10.sp)
+                                        Text(note.text, color = theme.textPrimary, fontSize = 13.sp)
+                                        Text(note.date, color = theme.textSecondary, fontSize = 10.sp)
                                     }
                                     IconButton(onClick = {
                                         saveNotesList(notesList.filterNot { it.id == note.id })
                                     }) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFF87171), modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -1274,7 +1548,7 @@ fun LauncherHomeScreen() {
             },
             confirmButton = {
                 TextButton(onClick = { showNotesDialog = false }) {
-                    Text("Kapat", color = Color(0xFF60A5FA))
+                    Text("Kapat", color = theme.primaryAccent)
                 }
             }
         )
@@ -1287,7 +1561,7 @@ fun LauncherHomeScreen() {
                 showAppDrawer = false
                 searchQuery = ""
             },
-            containerColor = Color(0xFF111827)
+            containerColor = theme.cardBg
         ) {
             Column(
                 modifier = Modifier
@@ -1296,13 +1570,13 @@ fun LauncherHomeScreen() {
             ) {
                 Text(
                     "Telefondaki Uygulamalar (${allApps.size})",
-                    color = Color.White,
+                    color = theme.textPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     "Ana ekrana sabitlemek için ★ simgesine, açmak için uygulamaya dokun.",
-                    color = Color(0xFF94A3B8),
+                    color = theme.textSecondary,
                     fontSize = 12.sp
                 )
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1310,16 +1584,16 @@ fun LauncherHomeScreen() {
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Uygulama ara...", color = Color(0xFF64748B)) },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = Color(0xFF94A3B8)) },
+                    placeholder = { Text("Uygulama ara...", color = theme.textSecondary) },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = theme.textSecondary) },
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(12.dp),
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White,
-                        focusedBorderColor = Color(0xFF3B82F6),
-                        unfocusedBorderColor = Color(0xFF334155)
+                        focusedTextColor = theme.textPrimary,
+                        unfocusedTextColor = theme.textPrimary,
+                        focusedBorderColor = theme.primaryAccent,
+                        unfocusedBorderColor = theme.borderColor
                     )
                 )
 
@@ -1337,7 +1611,7 @@ fun LauncherHomeScreen() {
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF1E293B))
+                                .background(theme.surfaceBg)
                                 .clickable {
                                     showAppDrawer = false
                                     launchApp(app.packageName)
@@ -1355,7 +1629,7 @@ fun LauncherHomeScreen() {
                             Spacer(modifier = Modifier.width(12.dp))
                             Text(
                                 text = app.label,
-                                color = Color.White,
+                                color = theme.textPrimary,
                                 fontSize = 15.sp,
                                 modifier = Modifier.weight(1f)
                             )
@@ -1363,7 +1637,7 @@ fun LauncherHomeScreen() {
                                 Icon(
                                     imageVector = if (isPinned) Icons.Filled.Star else Icons.Outlined.StarBorder,
                                     contentDescription = "Sabitle",
-                                    tint = if (isPinned) Color(0xFFFACC15) else Color(0xFF94A3B8)
+                                    tint = if (isPinned) Color(0xFFF59E0B) else theme.textSecondary
                                 )
                             }
                         }
@@ -1383,8 +1657,8 @@ fun LauncherHomeScreen() {
 
         AlertDialog(
             onDismissRequest = { showAddWebDialog = false },
-            containerColor = Color(0xFF111827),
-            title = { Text("🌐 Web Kısayolu Ekle", color = Color.White) },
+            containerColor = theme.cardBg,
+            title = { Text("🌐 Web Kısayolu Ekle", color = theme.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
@@ -1392,32 +1666,32 @@ fun LauncherHomeScreen() {
                         onValueChange = { title = it },
                         label = { Text("Kısayol Adı (Örn: Sınavım)") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
                     OutlinedTextField(
                         value = emoji,
                         onValueChange = { if (it.length <= 4) emoji = it },
                         label = { Text("Emoji İkonu (Örn: 📚, 🚀)") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
                     OutlinedTextField(
                         value = url,
                         onValueChange = { url = it },
                         label = { Text("Web Adresi (https://...)") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         webCategories.forEach { cat ->
                             Surface(
-                                color = if (category == cat) Color(0xFF2563EB) else Color(0xFF1E293B),
+                                color = if (category == cat) theme.primaryAccent else theme.surfaceBg,
                                 shape = CircleShape,
                                 modifier = Modifier.clickable { category = cat }
                             ) {
                                 Text(
                                     text = cat,
-                                    color = Color.White,
+                                    color = if (category == cat) Color.White else theme.textPrimary,
                                     fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
@@ -1432,7 +1706,7 @@ fun LauncherHomeScreen() {
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("🔄 16 Varsayılan Linki Geri Yükle", color = Color(0xFF38BDF8), fontSize = 12.sp)
+                        Text("🔄 16 Varsayılan Linki Geri Yükle", color = theme.primaryAccent, fontSize = 12.sp)
                     }
                 }
             },
@@ -1456,16 +1730,17 @@ fun LauncherHomeScreen() {
             },
             dismissButton = {
                 TextButton(onClick = { showAddWebDialog = false }) {
-                    Text("İptal", color = Color(0xFF94A3B8))
+                    Text("İptal", color = theme.textSecondary)
                 }
             }
         )
     }
 
-    // 10. AYARLAR PENCERESİ (Canlı Arama, Yedekleme/Geri Yükleme & Hızlı Butonlar)
+    // 10. AYARLAR PENCERESİ (Tema Renk Seçici, Canlı Arama, Yedekleme & Hızlı Butonlar)
     if (showSettingsDialog) {
         var tempKey by remember { mutableStateOf(apiKey) }
         var tempModel by remember { mutableStateOf(selectedModel) }
+        var tempThemeId by remember { mutableStateOf(selectedThemeId) }
         var tempCity by remember { mutableStateOf(cityName) }
         var tempAutoSpeak by remember { mutableStateOf(autoSpeak) }
         var tempWallpaper by remember { mutableStateOf(useWallpaper) }
@@ -1477,22 +1752,59 @@ fun LauncherHomeScreen() {
 
         AlertDialog(
             onDismissRequest = { showSettingsDialog = false },
-            containerColor = Color(0xFF111827),
-            title = { Text("⚙️ AI Hub Ayarları", color = Color.White) },
+            containerColor = theme.cardBg,
+            title = { Text("⚙️ AI Hub Ayarları & Tema", color = theme.textPrimary) },
             text = {
                 Column(
                     modifier = Modifier
-                        .heightIn(max = 440.dp)
+                        .heightIn(max = 450.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text("🎨 Tema Rengi Seçin:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    APP_THEMES.forEach { itemTheme ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (tempThemeId == itemTheme.id) theme.primaryAccent.copy(alpha = 0.2f) else theme.surfaceBg)
+                                .clickable {
+                                    tempThemeId = itemTheme.id
+                                    selectedThemeId = itemTheme.id
+                                    prefs.edit().putString("app_theme_id", itemTheme.id).apply()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .background(itemTheme.previewColor)
+                                    .border(1.dp, Color.Gray, CircleShape)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(itemTheme.name, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            RadioButton(
+                                selected = tempThemeId == itemTheme.id,
+                                onClick = {
+                                    tempThemeId = itemTheme.id
+                                    selectedThemeId = itemTheme.id
+                                    prefs.edit().putString("app_theme_id", itemTheme.id).apply()
+                                }
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(color = theme.borderColor)
+
                     OutlinedTextField(
                         value = tempKey,
                         onValueChange = { tempKey = it },
                         label = { Text("Gemini API Anahtarı") },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
 
                     OutlinedTextField(
@@ -1500,24 +1812,24 @@ fun LauncherHomeScreen() {
                         onValueChange = { tempCity = it },
                         label = { Text("Hava Durumu Şehri (Örn: Ankara, Trabzon)") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
 
-                    Text("Model Seçimi:", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text("Model Seçimi:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     FREE_TIER_MODELS.forEach { option ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (tempModel == option.id) Color(0x333B82F6) else Color(0xFF1E293B))
+                                .background(if (tempModel == option.id) theme.primaryAccent.copy(alpha = 0.2f) else theme.surfaceBg)
                                 .clickable { tempModel = option.id }
                                 .padding(horizontal = 6.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             RadioButton(selected = tempModel == option.id, onClick = { tempModel = option.id })
                             Column {
-                                Text(option.title, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                Text(option.subtitle, color = Color(0xFF94A3B8), fontSize = 10.sp)
+                                Text(option.title, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text(option.subtitle, color = theme.textSecondary, fontSize = 10.sp)
                             }
                         }
                     }
@@ -1527,7 +1839,7 @@ fun LauncherHomeScreen() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Canlı Google İnternet Araması", color = Color.White, fontSize = 12.sp)
+                        Text("Canlı Google İnternet Araması", color = theme.textPrimary, fontSize = 12.sp)
                         Switch(checked = tempWebSearch, onCheckedChange = { tempWebSearch = it })
                     }
 
@@ -1536,7 +1848,7 @@ fun LauncherHomeScreen() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Yanıtları Otomatik Sesli Oku", color = Color.White, fontSize = 12.sp)
+                        Text("Yanıtları Otomatik Sesli Oku", color = theme.textPrimary, fontSize = 12.sp)
                         Switch(checked = tempAutoSpeak, onCheckedChange = { tempAutoSpeak = it })
                     }
 
@@ -1545,12 +1857,12 @@ fun LauncherHomeScreen() {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Telefon Duvar Kağıdını Göster", color = Color.White, fontSize = 12.sp)
+                        Text("Telefon Duvar Kağıdını Göster", color = theme.textPrimary, fontSize = 12.sp)
                         Switch(checked = tempWallpaper, onCheckedChange = { tempWallpaper = it })
                     }
 
-                    HorizontalDivider(color = Color(0xFF334155))
-                    Text("Yedekleme & Geri Yükleme:", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    HorizontalDivider(color = theme.borderColor)
+                    Text("Yedekleme & Geri Yükleme:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = {
@@ -1560,7 +1872,7 @@ fun LauncherHomeScreen() {
                             },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("📋 Yedekle", fontSize = 11.sp, color = Color(0xFF38BDF8))
+                            Text("📋 Yedekle", fontSize = 11.sp, color = theme.primaryAccent)
                         }
                         OutlinedButton(
                             onClick = {
@@ -1584,31 +1896,31 @@ fun LauncherHomeScreen() {
                             },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("📥 Geri Yükle", fontSize = 11.sp, color = Color(0xFF4ADE80))
+                            Text("📥 Geri Yükle", fontSize = 11.sp, color = Color(0xFF22C55E))
                         }
                     }
 
-                    HorizontalDivider(color = Color(0xFF334155))
-                    Text("Alt Çubuk Hızlı Butonları:", color = Color(0xFF93C5FD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    HorizontalDivider(color = theme.borderColor)
+                    Text("Alt Çubuk Hızlı Butonları:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
 
                     quickChips.forEach { chip ->
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFF1E293B))
+                                .background(theme.surfaceBg)
                                 .padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(chip.label, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                Text(chip.promptText, color = Color(0xFF94A3B8), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(chip.label, color = theme.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(chip.promptText, color = theme.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             IconButton(
                                 onClick = { saveQuickChipList(quickChips.filterNot { it.id == chip.id }) },
                                 modifier = Modifier.size(28.dp)
                             ) {
-                                Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFF87171), modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
                             }
                         }
                     }
@@ -1618,21 +1930,21 @@ fun LauncherHomeScreen() {
                         onValueChange = { newChipLabel = it },
                         label = { Text("Yeni Buton Adı (Örn: ☕ Mola Fikri)") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
                     OutlinedTextField(
                         value = newChipPrompt,
                         onValueChange = { newChipPrompt = it },
                         label = { Text("Gönderilecek Komut Metni") },
                         singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Color.White, unfocusedTextColor = Color.White)
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("Dokununca Anında Gönder", color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                        Text("Dokununca Anında Gönder", color = theme.textSecondary, fontSize = 11.sp)
                         Switch(checked = newChipAutoSend, onCheckedChange = { newChipAutoSend = it })
                     }
                     Button(
@@ -1660,6 +1972,7 @@ fun LauncherHomeScreen() {
                 Button(onClick = {
                     apiKey = tempKey.trim()
                     selectedModel = tempModel.trim()
+                    selectedThemeId = tempThemeId
                     cityName = tempCity.trim().ifBlank { "Ankara" }
                     autoSpeak = tempAutoSpeak
                     useWallpaper = tempWallpaper
@@ -1667,6 +1980,7 @@ fun LauncherHomeScreen() {
                     prefs.edit()
                         .putString("gemini_api_key", apiKey)
                         .putString("gemini_model", selectedModel)
+                        .putString("app_theme_id", selectedThemeId)
                         .putString("weather_city", cityName)
                         .putBoolean("auto_speak", autoSpeak)
                         .putBoolean("use_wallpaper", useWallpaper)
@@ -1680,7 +1994,7 @@ fun LauncherHomeScreen() {
             },
             dismissButton = {
                 TextButton(onClick = { showSettingsDialog = false }) {
-                    Text("İptal", color = Color(0xFF94A3B8))
+                    Text("İptal", color = theme.textSecondary)
                 }
             }
         )
@@ -1689,11 +2003,40 @@ fun LauncherHomeScreen() {
 
 // YARDIMCI FONKSİYONLAR
 
+fun findContactByName(context: Context, queryName: String): ContactMatch? {
+    return try {
+        val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+        val projection = arrayOf(
+            ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+            ContactsContract.CommonDataKinds.Phone.NUMBER
+        )
+        val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
+        val selectionArgs = arrayOf("%$queryName%")
+        val sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
+
+        context.contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
+            if (cursor.moveToFirst()) {
+                val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+                val numIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+                val fullName = if (nameIndex >= 0) cursor.getString(nameIndex) else queryName
+                val number = if (numIndex >= 0) cursor.getString(numIndex) else ""
+                if (number.isNotBlank()) {
+                    return ContactMatch(fullName, number.trim())
+                }
+            }
+        }
+        null
+    } catch (e: Exception) {
+        null
+    }
+}
+
 fun exportBackupJson(prefs: android.content.SharedPreferences): String {
     return JSONObject().apply {
         put("aihub_backup_v1", true)
         put("gemini_api_key", prefs.getString("gemini_api_key", ""))
         put("gemini_model", prefs.getString("gemini_model", "gemini-2.5-flash-lite"))
+        put("app_theme_id", prefs.getString("app_theme_id", "ocean"))
         put("weather_city", prefs.getString("weather_city", "Ankara"))
         put("web_shortcuts_json", prefs.getString("web_shortcuts_json", "[]"))
         put("quick_chips_json", prefs.getString("quick_chips_json", "[]"))
@@ -1716,6 +2059,7 @@ fun importBackupJson(prefs: android.content.SharedPreferences, jsonStr: String):
         prefs.edit()
             .putString("gemini_api_key", obj.optString("gemini_api_key", ""))
             .putString("gemini_model", obj.optString("gemini_model", "gemini-2.5-flash-lite"))
+            .putString("app_theme_id", obj.optString("app_theme_id", "ocean"))
             .putString("weather_city", obj.optString("weather_city", "Ankara"))
             .putString("web_shortcuts_json", obj.optString("web_shortcuts_json", "[]"))
             .putString("quick_chips_json", obj.optString("quick_chips_json", "[]"))
@@ -1998,7 +2342,6 @@ suspend fun callGeminiApiMultimodal(
             .getJSONObject(0)
             .getString("text")
 
-        // Canlı Google Arama kaynaklarını (varsa) yanıtın altına ekle
         val chunks = candidate.optJSONObject("groundingMetadata")?.optJSONArray("groundingChunks")
         val sources = mutableListOf<String>()
         if (chunks != null) {
