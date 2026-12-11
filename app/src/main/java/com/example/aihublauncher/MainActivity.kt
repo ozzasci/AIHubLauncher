@@ -380,7 +380,7 @@ fun LauncherHomeScreen() {
             } else {
                 add(
                     ChatMessage(
-                        "✨ AI Hub v5 Hazır!\n• ⚙️ Ayarlar'dan 5 farklı tema rengi (Aydınlık Beyaz dahil) seçebilirsin\n• Üst başlıktan hava durumu, pil ve tüm araçlara tek dokunuşla erişebilirsin.",
+                        "✨ AI Hub Hazır!\n• Türkçe karakter ve ek destekli rehber araması aktif ('Babamı ara', 'İsmail'i ara')\n• ⚙️ Ayarlar'dan 5 tema rengi seçebilirsin.",
                         isUser = false,
                         isSystem = true
                     )
@@ -494,6 +494,7 @@ fun LauncherHomeScreen() {
         saveChatHistory(prefs, chatMessages)
     }
 
+    // Rehberden Kişiyi Bul ve Arama Ekranına Numarayı Yaz
     fun findAndDialContact(contactName: String) {
         val match = findContactByName(context, contactName)
         if (match != null) {
@@ -507,7 +508,12 @@ fun LauncherHomeScreen() {
                 addMessageAndSave(ChatMessage("⚠️ Arama ekranı açılamadı: ${e.localizedMessage}", isUser = false))
             }
         } else {
-            addMessageAndSave(ChatMessage("🔍 Rehberde \"$contactName\" adında kayıtlı numara bulunamadı.", isUser = false))
+            addMessageAndSave(
+                ChatMessage(
+                    "🔍 Rehberde \"$contactName\" ile eşleşen kayıt bulunamadı. (Telefon Ayarları > Uygulamalar > AI Hub Launcher > İzinler > Kişiler izninin açık olduğundan emin olun.)",
+                    isUser = false
+                )
+            )
         }
     }
 
@@ -596,7 +602,7 @@ fun LauncherHomeScreen() {
             }
         }
 
-        // 3. Telefon Araması
+        // 3. Telefon Araması ("0555... ara", "Ahmet'i ara", "Babamı ara", "Mehmet Bey'i ara")
         if (lower.endsWith(" ara") || lower.contains(" numarasını ara")) {
             val digits = query.replace(Regex("[^0-9+]"), "")
             if (digits.length >= 3) {
@@ -612,20 +618,22 @@ fun LauncherHomeScreen() {
                     true
                 }
             } else {
-                val contactName = query
+                val cleanedName = query
                     .replace(Regex("(?i)(numarasını\\s+ara|ara)$"), "")
-                    .replace(Regex("(?i)('i|'ı|'u|'ü|'yi|'yı|'yu|'yü|’i|’ı|’u|’ü|’yi|’yı|’yu|’yü)$"), "")
+                    .replace(Regex("[’']\\s*(i|ı|u|ü|yi|yı|yu|yü|e|a|ye|ya|ni|nı|nu|nü)$", RegexOption.IGNORE_CASE), "")
+                    .replace(Regex("(?i)\\s+(bey|hanım|abi|abla|hocam)$"), "")
                     .trim()
-                if (contactName.isNotEmpty()) {
+
+                if (cleanedName.isNotEmpty()) {
                     val hasContactsPerm = ContextCompat.checkSelfPermission(
                         context,
                         Manifest.permission.READ_CONTACTS
                     ) == PackageManager.PERMISSION_GRANTED
 
                     if (hasContactsPerm) {
-                        findAndDialContact(contactName)
+                        findAndDialContact(cleanedName)
                     } else {
-                        pendingContactSearch = contactName
+                        pendingContactSearch = cleanedName
                         contactsPermissionLauncher.launch(Manifest.permission.READ_CONTACTS)
                     }
                     return true
@@ -2003,6 +2011,19 @@ fun LauncherHomeScreen() {
 
 // YARDIMCI FONKSİYONLAR
 
+fun normalizeTurkishForSearch(input: String): String {
+    return input
+        .lowercase(Locale("tr"))
+        .replace('ı', 'i')
+        .replace('ğ', 'g')
+        .replace('ü', 'u')
+        .replace('ş', 's')
+        .replace('ö', 'o')
+        .replace('ç', 'c')
+        .replace(Regex("[^a-z0-9\\s]"), "")
+        .trim()
+}
+
 fun findContactByName(context: Context, queryName: String): ContactMatch? {
     return try {
         val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
@@ -2010,22 +2031,43 @@ fun findContactByName(context: Context, queryName: String): ContactMatch? {
             ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
             ContactsContract.CommonDataKinds.Phone.NUMBER
         )
-        val selection = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?"
-        val selectionArgs = arrayOf("%$queryName%")
-        val sortOrder = "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} ASC"
 
-        context.contentResolver.query(uri, projection, selection, selectionArgs, sortOrder)?.use { cursor ->
-            if (cursor.moveToFirst()) {
-                val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
-                val numIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
-                val fullName = if (nameIndex >= 0) cursor.getString(nameIndex) else queryName
-                val number = if (numIndex >= 0) cursor.getString(numIndex) else ""
-                if (number.isNotBlank()) {
-                    return ContactMatch(fullName, number.trim())
+        val trLocale = Locale("tr")
+        val rawLower = queryName.lowercase(trLocale).trim()
+        val stemLower = rawLower.replace(Regex("(mı|mi|mu|mü|yı|yi|yu|yü|ı|i|u|ü)$"), "")
+
+        val normQuery = normalizeTurkishForSearch(queryName)
+        val normStem = normalizeTurkishForSearch(stemLower)
+
+        val allMatches = mutableListOf<ContactMatch>()
+
+        context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+            val nameIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
+            val numIndex = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
+
+            while (cursor.moveToNext()) {
+                val fullName = if (nameIndex >= 0) cursor.getString(nameIndex)?.trim() ?: "" else ""
+                val number = if (numIndex >= 0) cursor.getString(numIndex)?.trim() ?: "" else ""
+                if (fullName.isNotEmpty() && number.isNotEmpty()) {
+                    allMatches.add(ContactMatch(fullName, number))
                 }
             }
         }
-        null
+
+        // 1. Öncelik: Tam eşleşme (Türkçe küçük harf)
+        allMatches.firstOrNull { it.name.lowercase(trLocale) == rawLower }?.let { return it }
+
+        // 2. Öncelik: İsim tam olarak aranan kelimeyle başlıyorsa ("Ahmet" -> "Ahmet Yılmaz")
+        allMatches.firstOrNull {
+            val n = normalizeTurkishForSearch(it.name)
+            n == normQuery || (normStem.length >= 3 && n == normStem) || n.startsWith("$normQuery ")
+        }?.let { return it }
+
+        // 3. Öncelik: İçinde geçiyorsa ("Yılmaz" -> "Ahmet Yılmaz")
+        allMatches.firstOrNull {
+            val n = normalizeTurkishForSearch(it.name)
+            n.contains(normQuery) || (normStem.length >= 3 && n.contains(normStem))
+        }
     } catch (e: Exception) {
         null
     }
