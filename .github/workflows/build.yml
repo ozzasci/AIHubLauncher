@@ -18,7 +18,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Gradle Kur
+      - name: Gradle Kur ve APK Derle
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.7'
@@ -26,9 +26,15 @@ jobs:
       - name: Release APK Derle
         run: gradle assembleRelease --no-daemon -Dorg.gradle.jvmargs="-Xmx4g -XX:MaxMetaspaceSize=1g"
 
-      - name: İmza Anahtarı Oluştur ve APK İmzala
+      - name: Sabit Anahtar ile APK İmzala
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
         run: |
-          keytool -genkey -v -keystore release.keystore -alias aihub -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=AIHub,O=Launcher,C=TR"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.keystore
+          else
+            keytool -genkey -v -keystore release.keystore -alias aihub -keyalg RSA -keysize 2048 -validity 10000 -storepass 123456 -keypass 123456 -dname "CN=AIHub,O=Launcher,C=TR"
+          fi
           $ANDROID_HOME/build-tools/34.0.0/zipalign -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk app-aligned.apk
           $ANDROID_HOME/build-tools/34.0.0/apksigner sign --ks release.keystore --ks-pass pass:123456 --key-pass pass:123456 --out AIHubLauncher-Release.apk app-aligned.apk
 
