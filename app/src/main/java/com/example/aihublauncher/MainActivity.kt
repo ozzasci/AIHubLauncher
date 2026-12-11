@@ -31,6 +31,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -49,6 +50,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -84,9 +86,11 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -294,7 +298,8 @@ val FREE_TIER_MODELS = listOf(
     ModelOption("gemini-2.0-flash", "Gemini 2.0 Flash", "Alternatif Hızlı Model")
 )
 
-val CATEGORIES = listOf("Tümü", "Uygulamalar", "Eğitim", "Kamu", "Araçlar")
+val BASE_CATEGORIES = listOf("Tümü", "Uygulamalar", "Eğitim", "Kamu", "Araçlar")
+const val MAX_FAVORITE_CONTACTS = 10
 
 val WORD_BANK = listOf(
     WordEntry("İngilizce", "Ephemeral", "efemerıl", "Kısa ömürlü, geçici"),
@@ -412,6 +417,11 @@ fun LauncherHomeScreen(
     var quickChips by remember { mutableStateOf(loadQuickChips(prefs)) }
     var notesList by remember { mutableStateOf(loadNotes(prefs)) }
     var favoriteContacts by remember { mutableStateOf(loadFavoriteContacts(prefs)) }
+    var customCategories by remember { mutableStateOf(loadCustomCategories(prefs)) }
+
+    val allCategories = remember(customCategories) {
+        BASE_CATEGORIES + customCategories
+    }
 
     var apiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var selectedModel by remember {
@@ -453,6 +463,7 @@ fun LauncherHomeScreen(
     var showAppDrawer by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showAddWebDialog by remember { mutableStateOf(false) }
+    var showAddCategoryDialog by remember { mutableStateOf(false) }
     var showNotesDialog by remember { mutableStateOf(false) }
     var showAddFavContactDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
@@ -463,7 +474,7 @@ fun LauncherHomeScreen(
     var isLoading by remember { mutableStateOf(false) }
     var pendingContactAction by remember { mutableStateOf<PendingContactAction?>(null) }
 
-    // Paylaşım Menüsünden (Share Target) Gelen Metni Yakala
+    // Paylaşım Menüsünden Gelen Metni Yakala
     LaunchedEffect(sharedText) {
         if (!sharedText.isNullOrBlank()) {
             chatInput = "Şu metni özetle ve açıkla:\n$sharedText"
@@ -482,23 +493,17 @@ fun LauncherHomeScreen(
         if (useWallpaper) loadSystemWallpaperSafely(context) else null
     }
 
+    // Sohbet Geçmişi (Başlangıçta boş; kullanıcı mesaj yazdığında alan açılır)
     val chatMessages = remember {
         mutableStateListOf<ChatMessage>().apply {
-            val saved = loadChatHistory(prefs)
+            val saved = loadChatHistory(prefs).filter { !it.isSystem }
             if (saved.isNotEmpty()) {
                 addAll(saved)
-            } else {
-                add(
-                    ChatMessage(
-                        "✨ AI Hub v7 Hazır!\n• Hızlı Kişi Baloncukları, PDF/TXT Belge Özeti, Çevrimdışı Hesap Makinesi, Paylaşım Menüsü ve Günlük Kelime Kartı aktif.",
-                        isUser = false,
-                        isSystem = true
-                    )
-                )
             }
         }
     }
     val listState = rememberLazyListState()
+    val hasActiveChat = chatMessages.isNotEmpty() || isLoading
 
     LaunchedEffect(Unit) {
         allApps = loadInstalledApps(context)
@@ -604,6 +609,11 @@ fun LauncherHomeScreen(
         saveFavoriteContacts(prefs, list)
     }
 
+    fun saveCustomCategoryList(list: List<String>) {
+        customCategories = list
+        saveCustomCategories(prefs, list)
+    }
+
     fun addMessageAndSave(msg: ChatMessage) {
         chatMessages.add(msg)
         saveChatHistory(prefs, chatMessages)
@@ -641,7 +651,6 @@ fun LauncherHomeScreen(
         }
     }
 
-    // Rehber İşlemi Yürütücü
     fun executeContactAction(action: PendingContactAction) {
         val match = findContactByName(context, action.contactName)
         if (match == null) {
@@ -687,15 +696,15 @@ fun LauncherHomeScreen(
         }
     }
 
-    // Sık Kullanılan Kişi Seçici (Sistem Rehberinden Tek Dokunuşla Seçim)
+    // Sık Kullanılan Kişi Seçici (10 Kişiye Kadar)
     val contactPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickContact()
     ) { contactUri ->
         if (contactUri != null) {
             val picked = resolvePickedContact(context, contactUri)
             if (picked != null) {
-                if (favoriteContacts.size >= 4) {
-                    Toast.makeText(context, "En fazla 4 hızlı kişi ekleyebilirsiniz", Toast.LENGTH_SHORT).show()
+                if (favoriteContacts.size >= MAX_FAVORITE_CONTACTS) {
+                    Toast.makeText(context, "En fazla $MAX_FAVORITE_CONTACTS hızlı kişi ekleyebilirsiniz", Toast.LENGTH_SHORT).show()
                 } else {
                     val newFav = FavoriteContact(UUID.randomUUID().toString(), picked.name, picked.phoneNumber)
                     saveFavContactList(favoriteContacts + newFav)
@@ -717,12 +726,11 @@ fun LauncherHomeScreen(
         }
     }
 
-    // Yerel Cihaz Komutları + Çevrimdışı Hesap Makinesi & Tarih Hesaplayıcı
     fun tryExecuteDeviceCommand(query: String): Boolean {
         val trimmed = query.trim()
         val lower = trimmed.lowercase(Locale("tr"))
 
-        // 0A. Çevrimdışı Hesap Makinesi ("12500 * 0.18", "(450 + 320) / 2")
+        // 0A. Çevrimdışı Hesap Makinesi
         val mathCleaned = trimmed.replace(",", ".").replace("x", "*").replace("×", "*").replace("÷", "/")
         if (mathCleaned.matches(Regex("^[0-9+\\-*/().\\s]+$")) && mathCleaned.any { it in "+-*/" }) {
             val result = evaluateSimpleMath(mathCleaned)
@@ -733,7 +741,7 @@ fun LauncherHomeScreen(
             }
         }
 
-        // 0B. Çevrimdışı Tarih Hesaplayıcı ("45 gün sonrası hangi tarih?", "15 gün öncesi")
+        // 0B. Çevrimdışı Tarih Hesaplayıcı
         val dayOffsetMatch = Regex("(\\d+)\\s*gün\\s*(sonra|sonrası|önce|öncesi)").find(lower)
         if (dayOffsetMatch != null) {
             val days = dayOffsetMatch.groupValues[1].toIntOrNull()
@@ -748,26 +756,48 @@ fun LauncherHomeScreen(
             }
         }
 
-        // 1. WhatsApp Hızlı Mesaj
-        if (lower.startsWith("whatsapp") || lower.startsWith("vatsap")) {
-            val withoutPrefix = trimmed
-                .replace(Regex("(?i)^(whatsapp|vatsap)(['’]?(tan|ten|dan|den|ta|te|da|de))?\\s*"), "")
-                .trim()
+        // 1. WhatsApp Hızlı Mesaj (Tüm doğal Türkçe kalıplar)
+        if (lower.contains("whatsapp") || lower.contains("vatsap")) {
+            var rawName = ""
+            var rawMsg = ""
 
-            val targetRegex = Regex("^(.+?)(?:['’]?(?:e|a|ye|ya))\\s*[:\\-]?\\s*(.+)$", RegexOption.IGNORE_CASE)
-            val match = targetRegex.find(withoutPrefix)
-            if (match != null) {
-                val rawName = match.groupValues[1]
-                    .replace(Regex("(?i)\\s+(bey|hanım|abi|abla|hocam)$"), "")
+            val personFirstRegex = Regex(
+                "^(.+?)(?:['’]?(?:e|a|ye|ya))\\s+(?:whatsapp|vatsap)(?:['’]?(?:tan|ten|dan|den|ta|te|da|de|'ı|'i|ı|i))?\\s*(?:mesaj(?:ı|ini|ını)?\\s*)?(?:yaz|gönder|yolla|ilet|at)?\\s*[:\\-]?\\s*(.*)$",
+                RegexOption.IGNORE_CASE
+            )
+            val matchA = personFirstRegex.find(trimmed)
+
+            if (matchA != null) {
+                rawName = matchA.groupValues[1]
+                rawMsg = matchA.groupValues[2]
+            } else {
+                val withoutPrefix = trimmed
+                    .replace(Regex("^(?:whatsapp|vatsap)(?:['’]?(?:tan|ten|dan|den|ta|te|da|de))?\\s*", RegexOption.IGNORE_CASE), "")
                     .trim()
-                val rawMsg = match.groupValues[2]
-                    .replace(Regex("(?i)\\s+(yaz|gönder|yolla|ilet|mesaj\\s+at|mesajı\\s+gönder)$"), "")
+
+                val appFirstRegex = Regex(
+                    "^(.+?)(?:['’]?(?:e|a|ye|ya))\\s*(?:mesaj(?:ı|ini|ını)?\\s*)?[:\\-]?\\s*(.+)$",
+                    RegexOption.IGNORE_CASE
+                )
+                val matchB = appFirstRegex.find(withoutPrefix)
+                if (matchB != null) {
+                    rawName = matchB.groupValues[1]
+                    rawMsg = matchB.groupValues[2]
+                }
+            }
+
+            if (rawName.isNotBlank()) {
+                val cleanName = rawName
+                    .replace(Regex("\\s+(?:bey|hanım|abi|abla|hocam)$", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                val cleanMsg = rawMsg
+                    .replace(Regex("\\s+(?:diye\\s+)?(?:yaz|gönder|yolla|ilet|mesaj\\s+at|mesajı\\s+gönder|mesaj\\s+gönder)$", RegexOption.IGNORE_CASE), "")
                     .trim()
                     .trim('\'', '"', '“', '”', '‘', '’')
                     .trim()
 
-                if (rawName.isNotEmpty()) {
-                    requestContactAction(PendingContactAction("WHATSAPP", rawName, rawMsg))
+                if (cleanName.isNotEmpty()) {
+                    requestContactAction(PendingContactAction("WHATSAPP", cleanName, cleanMsg))
                     return true
                 }
             }
@@ -949,7 +979,6 @@ fun LauncherHomeScreen(
         }
     }
 
-    // PDF veya TXT Belge Seçici
     val documentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -1328,7 +1357,8 @@ fun LauncherHomeScreen(
                             .clickable {
                                 tts?.stop()
                                 chatMessages.clear()
-                                addMessageAndSave(ChatMessage("🧹 Sohbet temizlendi.", isUser = false, isSystem = true))
+                                saveChatHistory(prefs, emptyList())
+                                Toast.makeText(context, "Sohbet temizlendi", Toast.LENGTH_SHORT).show()
                             },
                         contentAlignment = Alignment.Center
                     ) {
@@ -1361,7 +1391,7 @@ fun LauncherHomeScreen(
 
             HorizontalDivider(color = theme.borderColor)
 
-            // 2. SIK KULLANILAN KİŞİLER BALONCUKLARI + GÜNLÜK KELİME KARTI ŞERİDİ
+            // 2. SIK KULLANILAN KİŞİLER BALONCUKLARI (10 KİŞİYE KADAR) + GÜNLÜK KELİME KARTI
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1371,7 +1401,6 @@ fun LauncherHomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Hızlı Kişi Baloncukları (Dokun: Ara, Uzun Bas: WhatsApp)
                 favoriteContacts.forEach { fav ->
                     val initials = fav.name.split(" ")
                         .filter { it.isNotBlank() }
@@ -1414,22 +1443,15 @@ fun LauncherHomeScreen(
                     }
                 }
 
-                // + Kişi Ekle / Yönet Butonu
+                // + Kişi Ekle / Yönet Butonu (10 kişiye kadar)
                 Surface(
                     color = theme.surfaceBg,
                     shape = CircleShape,
                     modifier = Modifier
                         .border(1.dp, theme.borderColor, CircleShape)
-                        .clickable {
-                            if (favoriteContacts.size < 4) {
-                                contactPickerLauncher.launch(null)
-                            } else {
-                                showAddFavContactDialog = true
-                            }
-                        }
                         .combinedClickable(
                             onClick = {
-                                if (favoriteContacts.size < 4) {
+                                if (favoriteContacts.size < MAX_FAVORITE_CONTACTS) {
                                     contactPickerLauncher.launch(null)
                                 } else {
                                     showAddFavContactDialog = true
@@ -1443,10 +1465,12 @@ fun LauncherHomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Icons.Default.PersonAdd, contentDescription = "Hızlı Kişi", tint = theme.primaryAccent, modifier = Modifier.size(14.dp))
-                        if (favoriteContacts.isEmpty()) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Hızlı Kişi", color = theme.textSecondary, fontSize = 11.sp)
-                        }
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (favoriteContacts.isEmpty()) "Hızlı Kişi" else "${favoriteContacts.size}/$MAX_FAVORITE_CONTACTS",
+                            color = theme.textSecondary,
+                            fontSize = 10.sp
+                        )
                     }
                 }
 
@@ -1501,7 +1525,7 @@ fun LauncherHomeScreen(
 
             HorizontalDivider(color = theme.borderColor)
 
-            // 3. SABİTLENMİŞ UYGULAMALAR VE WEB KISAYOLLARI
+            // 3. SABİTLENMİŞ UYGULAMALAR VE ÖZEL SEKMELİ WEB KISAYOLLARI
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1541,6 +1565,13 @@ fun LauncherHomeScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
+                            "+ Sekme",
+                            color = Color(0xFFF59E0B),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { showAddCategoryDialog = true }
+                        )
+                        Text(
                             "+ Web",
                             color = theme.secondaryAccent,
                             fontSize = 12.sp,
@@ -1557,22 +1588,33 @@ fun LauncherHomeScreen(
                     }
                 }
 
-                // Kategori Sekmeleri
+                // Kategori Sekmeleri (+ Özel Sekmeler)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                         .padding(vertical = 5.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    CATEGORIES.forEach { cat ->
+                    allCategories.forEach { cat ->
                         val isSelected = selectedCategory == cat
+                        val isCustom = customCategories.contains(cat)
                         Surface(
                             color = if (isSelected) theme.primaryAccent else theme.surfaceBg,
                             shape = CircleShape,
                             modifier = Modifier
                                 .border(1.dp, if (isSelected) theme.primaryAccent else theme.borderColor, CircleShape)
-                                .clickable { selectedCategory = cat }
+                                .combinedClickable(
+                                    onClick = { selectedCategory = cat },
+                                    onLongClick = {
+                                        if (isCustom) {
+                                            saveCustomCategoryList(customCategories.filterNot { it == cat })
+                                            if (selectedCategory == cat) selectedCategory = "Tümü"
+                                            Toast.makeText(context, "\"$cat\" sekmesi silindi", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
                         ) {
                             Text(
                                 text = cat,
@@ -1602,14 +1644,19 @@ fun LauncherHomeScreen(
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 if (selectedCategory == "Uygulamalar") "Henüz sabitlenmiş uygulama yok (+ Uygulama)"
-                                else "Bu kategoride kısayol yok (+ Web)",
+                                else "\"$selectedCategory\" sekmesinde kısayol yok (+ Web)",
                                 color = theme.textSecondary,
                                 fontSize = 12.sp
                             )
                         }
                     }
                 } else {
-                    val gridMaxHeight = if (isGridExpanded) 280.dp else 136.dp
+                    // Mesaj yokken kısayol alanı daha geniş açılır
+                    val gridMaxHeight = when {
+                        !hasActiveChat && isGridExpanded -> 460.dp
+                        isGridExpanded -> 260.dp
+                        else -> 132.dp
+                    }
 
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(5),
@@ -1693,118 +1740,122 @@ fun LauncherHomeScreen(
 
             HorizontalDivider(color = theme.borderColor)
 
-            // 4. GEMINI SOHBET GEÇMİŞİ
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                contentPadding = PaddingValues(vertical = 8.dp)
-            ) {
-                items(chatMessages) { msg ->
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = when {
-                            msg.isSystem -> Alignment.Center
-                            msg.isUser -> Alignment.CenterEnd
-                            else -> Alignment.CenterStart
-                        }
-                    ) {
-                        Surface(
-                            color = when {
-                                msg.isSystem -> theme.primaryAccent.copy(alpha = 0.16f)
-                                msg.isUser -> theme.userBubble
-                                else -> theme.aiBubble
-                            },
-                            shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .widthIn(max = 315.dp)
-                                .border(
-                                    width = if (!msg.isUser && !msg.isSystem) 1.dp else 0.dp,
-                                    color = if (!msg.isUser && !msg.isSystem) theme.borderColor else Color.Transparent,
-                                    shape = RoundedCornerShape(16.dp)
-                                )
+            // 4. DİNAMİK SOHBET GEÇMİŞİ (Sadece mesaj yazılınca görünür, boşken alanı kaplamaz)
+            if (hasActiveChat) {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(vertical = 8.dp)
+                ) {
+                    items(chatMessages) { msg ->
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = when {
+                                msg.isSystem -> Alignment.Center
+                                msg.isUser -> Alignment.CenterEnd
+                                else -> Alignment.CenterStart
+                            }
                         ) {
-                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                                if (msg.hasImage) {
-                                    Text(
-                                        "🖼️ [Görsel Eklendi]",
-                                        color = if (msg.isUser) Color.White else theme.primaryAccent,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
+                            Surface(
+                                color = when {
+                                    msg.isSystem -> theme.primaryAccent.copy(alpha = 0.16f)
+                                    msg.isUser -> theme.userBubble
+                                    else -> theme.aiBubble
+                                },
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .widthIn(max = 315.dp)
+                                    .border(
+                                        width = if (!msg.isUser && !msg.isSystem) 1.dp else 0.dp,
+                                        color = if (!msg.isUser && !msg.isSystem) theme.borderColor else Color.Transparent,
+                                        shape = RoundedCornerShape(16.dp)
                                     )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                }
-                                if (!msg.attachmentName.isNullOrBlank()) {
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                    if (msg.hasImage) {
+                                        Text(
+                                            "🖼️ [Görsel Eklendi]",
+                                            color = if (msg.isUser) Color.White else theme.primaryAccent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                    }
+                                    if (!msg.attachmentName.isNullOrBlank()) {
+                                        Text(
+                                            "📄 [${msg.attachmentName}]",
+                                            color = if (msg.isUser) Color.White else theme.primaryAccent,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(3.dp))
+                                    }
                                     Text(
-                                        "📄 [${msg.attachmentName}]",
-                                        color = if (msg.isUser) Color.White else theme.primaryAccent,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
+                                        text = msg.text,
+                                        color = when {
+                                            msg.isSystem -> theme.primaryAccent
+                                            msg.isUser -> Color.White
+                                            else -> theme.textPrimary
+                                        },
+                                        fontSize = if (msg.isSystem) 12.sp else 14.sp
                                     )
-                                    Spacer(modifier = Modifier.height(3.dp))
-                                }
-                                Text(
-                                    text = msg.text,
-                                    color = when {
-                                        msg.isSystem -> theme.primaryAccent
-                                        msg.isUser -> Color.White
-                                        else -> theme.textPrimary
-                                    },
-                                    fontSize = if (msg.isSystem) 12.sp else 14.sp
-                                )
-                                if (!msg.isUser && !msg.isSystem) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.End,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ContentCopy,
-                                            contentDescription = "Kopyala",
-                                            tint = theme.textSecondary,
-                                            modifier = Modifier
-                                                .size(16.dp)
-                                                .clickable { copyToClipboard(msg.text) }
-                                        )
-                                        Spacer(modifier = Modifier.width(14.dp))
-                                        Icon(
-                                            imageVector = Icons.Default.Share,
-                                            contentDescription = "Paylaş",
-                                            tint = theme.textSecondary,
-                                            modifier = Modifier
-                                                .size(16.dp)
-                                                .clickable { shareText(msg.text) }
-                                        )
-                                        Spacer(modifier = Modifier.width(14.dp))
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                                            contentDescription = "Sesli Dinle",
-                                            tint = theme.textSecondary,
-                                            modifier = Modifier
-                                                .size(18.dp)
-                                                .clickable {
-                                                    tts?.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, null)
-                                                }
-                                        )
+                                    if (!msg.isUser && !msg.isSystem) {
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.End,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ContentCopy,
+                                                contentDescription = "Kopyala",
+                                                tint = theme.textSecondary,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clickable { copyToClipboard(msg.text) }
+                                            )
+                                            Spacer(modifier = Modifier.width(14.dp))
+                                            Icon(
+                                                imageVector = Icons.Default.Share,
+                                                contentDescription = "Paylaş",
+                                                tint = theme.textSecondary,
+                                                modifier = Modifier
+                                                    .size(16.dp)
+                                                    .clickable { shareText(msg.text) }
+                                            )
+                                            Spacer(modifier = Modifier.width(14.dp))
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                                contentDescription = "Sesli Dinle",
+                                                tint = theme.textSecondary,
+                                                modifier = Modifier
+                                                    .size(18.dp)
+                                                    .clickable {
+                                                        tts?.speak(msg.text, TextToSpeech.QUEUE_FLUSH, null, null)
+                                                    }
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
-                if (isLoading) {
-                    item {
-                        Text(
-                            if (enableWebSearch) "Gemini araştırıyor..." else "Gemini düşünüyor...",
-                            color = theme.textSecondary,
-                            fontSize = 12.sp
-                        )
+                    if (isLoading) {
+                        item {
+                            Text(
+                                if (enableWebSearch) "Gemini araştırıyor..." else "Gemini düşünüyor...",
+                                color = theme.textSecondary,
+                                fontSize = 12.sp
+                            )
+                        }
                     }
                 }
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
             }
 
             // 5. ÖZELLEŞTİRİLEBİLİR HIZLI KOMUT ÇİPLERİ
@@ -1835,7 +1886,7 @@ fun LauncherHomeScreen(
                             text = chip.label,
                             color = theme.textPrimary,
                             fontSize = 11.sp,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -1851,18 +1902,18 @@ fun LauncherHomeScreen(
                         color = theme.primaryAccent,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
             }
 
             // 6. EKLENEN GÖRSEL VEYA PDF/TXT BELGE ÖNİZLEME
-            if (attachedBitmap != null || attachedDoc != null) {
+            AnimatedVisibility(visible = attachedBitmap != null || attachedDoc != null) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(theme.cardBg)
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .padding(horizontal = 12.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (attachedBitmap != null) {
@@ -1870,7 +1921,7 @@ fun LauncherHomeScreen(
                             bitmap = attachedBitmap!!.asImageBitmap(),
                             contentDescription = "Seçilen Görsel",
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(40.dp)
                                 .clip(RoundedCornerShape(8.dp))
                         )
                         Spacer(modifier = Modifier.width(10.dp))
@@ -1881,10 +1932,10 @@ fun LauncherHomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     } else if (attachedDoc != null) {
-                        Icon(Icons.Default.Description, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(28.dp))
-                        Spacer(modifier = Modifier.width(10.dp))
+                        Icon(Icons.Default.Description, contentDescription = null, tint = theme.primaryAccent, modifier = Modifier.size(24.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            "📄 ${attachedDoc!!.fileName} hazır. Özetle veya soru sor.",
+                            "📄 ${attachedDoc!!.fileName} hazır.",
                             color = theme.primaryAccent,
                             fontSize = 12.sp,
                             maxLines = 1,
@@ -1892,135 +1943,215 @@ fun LauncherHomeScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    IconButton(onClick = {
-                        attachedBitmap = null
-                        attachedDoc = null
-                    }) {
-                        Icon(Icons.Default.Close, contentDescription = "Kaldır", tint = Color(0xFFEF4444))
+                    IconButton(
+                        onClick = {
+                            attachedBitmap = null
+                            attachedDoc = null
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Kaldır", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
                     }
                 }
             }
 
-            // 7. MESAJ, KAMERA, GALERİ, PDF/TXT BELGE VE SESLİ KOMUT ÇUBUĞU
+            // 7. DAHA İNCE (DAR) VE UZUN MESAJ YAZMA ÇUBUĞU
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(theme.bgBottom.copy(alpha = 0.92f))
-                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                    .background(theme.bgBottom.copy(alpha = 0.94f))
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(
-                    onClick = { cameraLauncher.launch(null) },
+                // Kompakt Araç Butonları
+                Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
                         .background(theme.surfaceBg)
                         .border(1.dp, theme.borderColor, CircleShape)
+                        .clickable { cameraLauncher.launch(null) },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.CameraAlt, contentDescription = "Kamera", tint = Color(0xFF22C55E), modifier = Modifier.size(17.dp))
+                    Icon(Icons.Default.CameraAlt, contentDescription = "Kamera", tint = Color(0xFF22C55E), modifier = Modifier.size(15.dp))
                 }
                 Spacer(modifier = Modifier.width(3.dp))
-                IconButton(
-                    onClick = { galleryLauncher.launch("image/*") },
+                Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
                         .background(theme.surfaceBg)
                         .border(1.dp, theme.borderColor, CircleShape)
+                        .clickable { galleryLauncher.launch("image/*") },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Image, contentDescription = "Galeri", tint = Color(0xFFA855F7), modifier = Modifier.size(17.dp))
+                    Icon(Icons.Default.Image, contentDescription = "Galeri", tint = Color(0xFFA855F7), modifier = Modifier.size(15.dp))
                 }
                 Spacer(modifier = Modifier.width(3.dp))
-                IconButton(
-                    onClick = { documentLauncher.launch(arrayOf("application/pdf", "text/plain")) },
+                Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
                         .background(theme.surfaceBg)
                         .border(1.dp, theme.borderColor, CircleShape)
+                        .clickable { documentLauncher.launch(arrayOf("application/pdf", "text/plain")) },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Description, contentDescription = "PDF veya TXT Belge", tint = Color(0xFFF59E0B), modifier = Modifier.size(17.dp))
+                    Icon(Icons.Default.Description, contentDescription = "Belge", tint = Color(0xFFF59E0B), modifier = Modifier.size(15.dp))
                 }
                 Spacer(modifier = Modifier.width(3.dp))
-                IconButton(
-                    onClick = { startVoiceInput() },
+                Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
                         .background(theme.surfaceBg)
                         .border(1.dp, theme.borderColor, CircleShape)
+                        .clickable { startVoiceInput() },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Mic, contentDescription = "Sesli Komut", tint = theme.secondaryAccent, modifier = Modifier.size(17.dp))
+                    Icon(Icons.Default.Mic, contentDescription = "Sesli", tint = theme.secondaryAccent, modifier = Modifier.size(15.dp))
                 }
+
                 Spacer(modifier = Modifier.width(5.dp))
-                OutlinedTextField(
-                    value = chatInput,
-                    onValueChange = { chatInput = it },
-                    placeholder = { Text("Sor, hesapla, belge yükle...", color = theme.textSecondary, fontSize = 12.sp) },
-                    modifier = Modifier.weight(1f),
-                    shape = CircleShape,
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = theme.textPrimary,
-                        unfocusedTextColor = theme.textPrimary,
-                        focusedContainerColor = theme.cardBg,
-                        unfocusedContainerColor = theme.cardBg,
-                        focusedBorderColor = theme.primaryAccent,
-                        unfocusedBorderColor = theme.borderColor
+
+                // İnce ve Uzun Özel Metin Giriş Çubuğu
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(38.dp)
+                        .clip(CircleShape)
+                        .background(theme.cardBg)
+                        .border(1.dp, theme.primaryAccent.copy(alpha = 0.65f), CircleShape)
+                        .padding(horizontal = 12.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (chatInput.isEmpty()) {
+                        Text(
+                            text = "Sor, mesaj yaz, hesapla veya komut ver...",
+                            color = theme.textSecondary,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = chatInput,
+                        onValueChange = { chatInput = it },
+                        singleLine = true,
+                        textStyle = TextStyle(color = theme.textPrimary, fontSize = 13.sp),
+                        cursorBrush = SolidColor(theme.primaryAccent),
+                        modifier = Modifier.fillMaxWidth()
                     )
-                )
+                }
+
                 Spacer(modifier = Modifier.width(5.dp))
-                IconButton(
-                    onClick = {
-                        val q = chatInput
-                        chatInput = ""
-                        handleUserQuery(q)
-                    },
+
+                Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(36.dp)
                         .clip(CircleShape)
                         .background(theme.primaryAccent)
+                        .clickable {
+                            val q = chatInput
+                            chatInput = ""
+                            handleUserQuery(q)
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White, modifier = Modifier.size(19.dp))
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Gönder", tint = Color.White, modifier = Modifier.size(17.dp))
                 }
             }
         }
     }
 
-    // 8. SIK KULLANILAN KİŞİLER YÖNETİM PENCERESİ
+    // 8. YENİ ÖZEL SEKME (KATEGORİ) OLUŞTURMA PENCERESİ
+    if (showAddCategoryDialog) {
+        var newTabName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showAddCategoryDialog = false },
+            containerColor = theme.cardBg,
+            title = { Text("🗂️ Yeni Sekme Oluştur", color = theme.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Oluşturduğunuz sekmeyi silebilirsiniz (uzun basarak). Web kısayolu eklerken bu sekmeyi seçebilirsiniz.",
+                        color = theme.textSecondary,
+                        fontSize = 12.sp
+                    )
+                    OutlinedTextField(
+                        value = newTabName,
+                        onValueChange = { newTabName = it },
+                        label = { Text("Sekme Adı (Örn: Banka, Alışveriş, Sınav)") },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    val clean = newTabName.trim()
+                    if (clean.isNotEmpty() && !allCategories.any { it.equals(clean, ignoreCase = true) }) {
+                        saveCustomCategoryList(customCategories + clean)
+                        selectedCategory = clean
+                        showAddCategoryDialog = false
+                        Toast.makeText(context, "\"$clean\" sekmesi oluşturuldu", Toast.LENGTH_SHORT).show()
+                    } else if (clean.isNotEmpty()) {
+                        Toast.makeText(context, "Bu isimde bir sekme zaten var", Toast.LENGTH_SHORT).show()
+                    }
+                }) {
+                    Text("Oluştur")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddCategoryDialog = false }) {
+                    Text("İptal", color = theme.textSecondary)
+                }
+            }
+        )
+    }
+
+    // 9. SIK KULLANILAN KİŞİLER YÖNETİM PENCERESİ (10 KİŞİ)
     if (showAddFavContactDialog) {
         AlertDialog(
             onDismissRequest = { showAddFavContactDialog = false },
             containerColor = theme.cardBg,
-            title = { Text("📞 Hızlı Kişi Baloncukları (${favoriteContacts.size}/4)", color = theme.textPrimary) },
+            title = { Text("📞 Hızlı Kişi Baloncukları (${favoriteContacts.size}/$MAX_FAVORITE_CONTACTS)", color = theme.textPrimary) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
-                        "Ana ekrandaki baloncuklara tek dokununca arama ekranı açılır, uzun basınca WhatsApp sohbeti başlar.",
+                        "Tek dokununca arama ekranı açılır, uzun basınca WhatsApp sohbeti başlar.",
                         color = theme.textSecondary,
                         fontSize = 12.sp
                     )
-                    favoriteContacts.forEach { fav ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(theme.surfaceBg)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(fav.name, color = theme.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                                Text(fav.phoneNumber, color = theme.textSecondary, fontSize = 11.sp)
-                            }
-                            IconButton(onClick = {
-                                saveFavContactList(favoriteContacts.filterNot { it.id == fav.id })
-                            }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Kaldır", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(favoriteContacts, key = { it.id }) { fav ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(theme.surfaceBg)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(fav.name, color = theme.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Text(fav.phoneNumber, color = theme.textSecondary, fontSize = 11.sp)
+                                }
+                                IconButton(onClick = {
+                                    saveFavContactList(favoriteContacts.filterNot { it.id == fav.id })
+                                }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Kaldır", tint = Color(0xFFEF4444), modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
-                    if (favoriteContacts.size < 4) {
+                    if (favoriteContacts.size < MAX_FAVORITE_CONTACTS) {
                         Button(
                             onClick = {
                                 showAddFavContactDialog = false
@@ -2041,7 +2172,7 @@ fun LauncherHomeScreen(
         )
     }
 
-    // 9. NOTLARIM PENCERESİ
+    // 10. NOTLARIM PENCERESİ
     if (showNotesDialog) {
         var newNoteInput by remember { mutableStateOf("") }
         AlertDialog(
@@ -2112,7 +2243,7 @@ fun LauncherHomeScreen(
         )
     }
 
-    // 10. TÜM UYGULAMALAR ÇEKMECESİ
+    // 11. TÜM UYGULAMALAR ÇEKMECESİ
     if (showAppDrawer) {
         ModalBottomSheet(
             onDismissRequest = {
@@ -2205,13 +2336,19 @@ fun LauncherHomeScreen(
         }
     }
 
-    // 11. ÖZEL WEB KISAYOLU EKLEME PENCERESİ
+    // 12. ÖZEL WEB KISAYOLU EKLEME PENCERESİ (Özel Sekmeler Dahil)
     if (showAddWebDialog) {
         var title by remember { mutableStateOf("") }
         var emoji by remember { mutableStateOf("🌐") }
         var url by remember { mutableStateOf("") }
-        var category by remember { mutableStateOf("Araçlar") }
-        val webCategories = listOf("Eğitim", "Kamu", "Araçlar")
+        val webCategories = remember(customCategories) {
+            listOf("Eğitim", "Kamu", "Araçlar") + customCategories
+        }
+        var category by remember {
+            mutableStateOf(
+                if (selectedCategory in webCategories) selectedCategory else "Araçlar"
+            )
+        }
 
         AlertDialog(
             onDismissRequest = { showAddWebDialog = false },
@@ -2240,7 +2377,10 @@ fun LauncherHomeScreen(
                         singleLine = true,
                         colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         webCategories.forEach { cat ->
                             Surface(
                                 color = if (category == cat) theme.primaryAccent else theme.surfaceBg,
@@ -2294,7 +2434,7 @@ fun LauncherHomeScreen(
         )
     }
 
-    // 12. AYARLAR PENCERESİ
+    // 13. AYARLAR PENCERESİ
     if (showSettingsDialog) {
         var tempKey by remember { mutableStateOf(apiKey) }
         var tempModel by remember { mutableStateOf(selectedModel) }
@@ -2487,6 +2627,7 @@ fun LauncherHomeScreen(
                                     quickChips = loadQuickChips(prefs)
                                     notesList = loadNotes(prefs)
                                     favoriteContacts = loadFavoriteContacts(prefs)
+                                    customCategories = loadCustomCategories(prefs)
                                     pinnedPackages = prefs.getStringSet("pinned_apps", emptySet()) ?: emptySet()
                                     Toast.makeText(context, "✅ Yedek başarıyla geri yüklendi", Toast.LENGTH_SHORT).show()
                                 } else {
@@ -2607,6 +2748,22 @@ fun LauncherHomeScreen(
 }
 
 // YARDIMCI FONKSİYONLAR
+
+fun saveCustomCategories(prefs: android.content.SharedPreferences, list: List<String>) {
+    val arr = JSONArray()
+    list.forEach { arr.put(it) }
+    prefs.edit().putString("custom_categories_json", arr.toString()).apply()
+}
+
+fun loadCustomCategories(prefs: android.content.SharedPreferences): List<String> {
+    val raw = prefs.getString("custom_categories_json", null) ?: return emptyList()
+    return try {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).map { arr.getString(it) }
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
 
 fun evaluateSimpleMath(expr: String): Double? {
     return try {
@@ -2852,6 +3009,7 @@ fun exportBackupJson(prefs: android.content.SharedPreferences): String {
         put("quick_chips_json", prefs.getString("quick_chips_json", "[]"))
         put("notes_json", prefs.getString("notes_json", "[]"))
         put("favorite_contacts_json", prefs.getString("favorite_contacts_json", "[]"))
+        put("custom_categories_json", prefs.getString("custom_categories_json", "[]"))
         put("pinned_apps", JSONArray(prefs.getStringSet("pinned_apps", emptySet())?.toList() ?: emptyList<String>()))
     }.toString()
 }
@@ -2877,6 +3035,7 @@ fun importBackupJson(prefs: android.content.SharedPreferences, jsonStr: String):
             .putString("quick_chips_json", obj.optString("quick_chips_json", "[]"))
             .putString("notes_json", obj.optString("notes_json", "[]"))
             .putString("favorite_contacts_json", obj.optString("favorite_contacts_json", "[]"))
+            .putString("custom_categories_json", obj.optString("custom_categories_json", "[]"))
             .putStringSet("pinned_apps", pinnedSet)
             .putBoolean("defaults_seeded_v2", true)
             .apply()
