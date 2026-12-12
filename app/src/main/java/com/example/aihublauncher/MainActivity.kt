@@ -211,6 +211,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
 
     var allApps by remember { mutableStateOf<List<AppInfo>>(emptyList()) }
     var pinnedAppEntries by remember { mutableStateOf(loadPinnedAppEntries(prefs)) }
+    var hiddenAppPackages by remember { mutableStateOf(loadHiddenPackages(prefs)) }
     var customDockPackages by remember { mutableStateOf(loadCustomDockPackages(prefs)) }
     var webShortcuts by remember { mutableStateOf(loadWebShortcuts(prefs)) }
     var quickChips by remember { mutableStateOf(loadQuickChips(prefs)) }
@@ -242,6 +243,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
     }
 
     var showAppDrawer by remember { mutableStateOf(false) }
+    var showHiddenInDrawer by remember { mutableStateOf(false) }
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showControlCenter by remember { mutableStateOf(false) }
     var showAddWebDialog by remember { mutableStateOf(false) }
@@ -252,6 +254,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
     var dockSearchQuery by remember { mutableStateOf("") }
     var appCategoryPickerTarget by remember { mutableStateOf<AppInfo?>(null) }
     var showNotesDialog by remember { mutableStateOf(false) }
+    var isVoiceNoteProcessing by remember { mutableStateOf(false) }
     var showAddFavContactDialog by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
 
@@ -294,7 +297,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
     }
     LaunchedEffect(cityName) { weatherText = fetchWeatherInfo(cityName) }
 
-    // Kesin Sekme Ayrımı: Uygulama yalnızca işaretlendiği sekmede (ve "Tümü" sekmesinde) görünür
     val displayedApps = remember(allApps, pinnedAppEntries, selectedCategory) {
         val appMap = allApps.associateBy { it.packageName }
         pinnedAppEntries.mapNotNull { entry ->
@@ -346,6 +348,33 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
     fun savePinnedAppList(list: List<PinnedAppEntry>) { pinnedAppEntries = list; savePinnedAppEntries(prefs, list) }
     fun assignAppToCategory(pkg: String, cat: String) { savePinnedAppList(pinnedAppEntries.filterNot { it.packageName == pkg } + PinnedAppEntry(pkg, cat)) }
     fun unpinApp(pkg: String) { savePinnedAppList(pinnedAppEntries.filterNot { it.packageName == pkg }) }
+
+    fun movePinnedApp(pkg: String, delta: Int) {
+        val idx = pinnedAppEntries.indexOfFirst { it.packageName == pkg }
+        val target = idx + delta
+        if (idx >= 0 && target in pinnedAppEntries.indices) {
+            val m = pinnedAppEntries.toMutableList()
+            Collections.swap(m, idx, target)
+            savePinnedAppList(m)
+        }
+    }
+
+    fun moveWebShortcut(id: String, delta: Int) {
+        val idx = webShortcuts.indexOfFirst { it.id == id }
+        val target = idx + delta
+        if (idx >= 0 && target in webShortcuts.indices) {
+            val m = webShortcuts.toMutableList()
+            Collections.swap(m, idx, target)
+            saveWebShortcutList(m)
+        }
+    }
+
+    fun toggleHideApp(pkg: String) {
+        val updated = hiddenAppPackages.toMutableSet().apply { if (contains(pkg)) remove(pkg) else add(pkg) }
+        hiddenAppPackages = updated
+        saveHiddenPackages(prefs, updated)
+    }
+
     fun saveWebShortcutList(list: List<WebShortcut>) { webShortcuts = list; saveWebShortcuts(prefs, list) }
     fun saveQuickChipList(list: List<QuickPromptChip>) { quickChips = list; saveQuickChips(prefs, list) }
     fun saveNotesList(list: List<NoteItem>) { notesList = list; saveNotes(prefs, list) }
@@ -356,6 +385,49 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         customDockPackages = updated; saveCustomDockPackages(prefs, updated)
     }
     fun addMessageAndSave(msg: ChatMessage) { chatMessages.add(msg); saveChatHistory(prefs, chatMessages) }
+
+    // Sesli Not Deşifresi (Voice Memo → Başlıklı & Düzenli Not)
+    val voiceMemoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        if (res.resultCode == Activity.RESULT_OK) {
+            val spoken = res.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+            if (!spoken.isNullOrBlank()) {
+                val dateStr = SimpleDateFormat("d MMM HH:mm", Locale("tr")).format(Date())
+                if (apiKey.isNotBlank()) {
+                    isVoiceNoteProcessing = true
+                    coroutineScope.launch {
+                        val formatted = callGeminiApiMultimodal(
+                            apiKey = apiKey,
+                            model = selectedModel,
+                            systemInstructionText = "Kullanıcının sesli notunu kısa bir başlıkla düzenli ve okunaklı Türkçe nota dönüştür. Yalnızca düzenlenmiş notu yaz.",
+                            history = listOf(ChatMessage("Şu sesli notu başlıklandırıp düzenle: $spoken", true)),
+                            latestOverridePrompt = "Şu sesli notu başlıklandırıp düzenle: $spoken",
+                            imageBitmap = null,
+                            pdfPagesBase64 = emptyList(),
+                            useGoogleSearch = false
+                        )
+                        isVoiceNoteProcessing = false
+                        val finalNote = if (formatted.startsWith("❌")) "🎙️ $spoken" else "🎙️ $formatted"
+                        saveNotesList(listOf(NoteItem(UUID.randomUUID().toString(), finalNote, dateStr)) + notesList)
+                        Toast.makeText(context, "🎙️ Sesli not kaydedildi", Toast.LENGTH_SHORT).show()
+                    }
+                } else {
+                    saveNotesList(listOf(NoteItem(UUID.randomUUID().toString(), "🎙️ $spoken", dateStr)) + notesList)
+                    Toast.makeText(context, "🎙️ Sesli not kaydedildi", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun startVoiceMemo() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Sesli notunuzu söyleyin...")
+        }
+        try { voiceMemoLauncher.launch(intent) } catch (_: Exception) {
+            Toast.makeText(context, "Ses tanıma servisi bulunamadı", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     fun dialDirect(name: String, phone: String) {
         try {
@@ -647,7 +719,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 }
             }
 
-            // 3. ANA EKRAN SİMGE IZGARASI (4 Sütunlu Büyük İkonlar + Kesin Sekme Ayrımı)
+            // 3. ANA EKRAN SİMGE IZGARASI (4 Sütunlu Büyük İkonlar + Sıralama + Kesin Sekme Ayrımı)
             Surface(color = glassCardColor, shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().border(1.dp, glassBorderColor, RoundedCornerShape(24.dp)).animateContentSize()) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -789,7 +861,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 Box(modifier = Modifier.size(36.dp).clip(CircleShape).background(theme.primaryAccent).clickable { val q = chatInput; chatInput = ""; handleUserQuery(q) }, contentAlignment = Alignment.Center) { Icon(Icons.AutoMirrored.Filled.Send, null, tint = Color.White, modifier = Modifier.size(17.dp)) }
             }
 
-            // 8. ÖZELLEŞTİRİLEBİLİR iPHONE ALT DOCK ÇUBUĞU (Uzun basarak istediğin uygulamayı ata)
+            // 8. ÖZELLEŞTİRİLEBİLİR iPHONE ALT DOCK ÇUBUĞU
             val appMapForDock = remember(allApps) { allApps.associateBy { it.packageName } }
             Surface(color = glassCardColor, shape = RoundedCornerShape(26.dp), modifier = Modifier.fillMaxWidth().border(1.dp, glassBorderColor, RoundedCornerShape(26.dp))) {
                 Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -870,8 +942,9 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         )
     }
 
-    // 11. WEB KISAYOLU DÜZENLEME / SEKMELER ARASI TAŞIMA / SİLME PENCERESİ
+    // 11. WEB KISAYOLU DÜZENLEME / SIRALAMA / SEKMELER ARASI TAŞIMA
     editingWebShortcut?.let { targetWeb ->
+        val webIdx = webShortcuts.indexOfFirst { it.id == targetWeb.id }
         var edTitle by remember(targetWeb) { mutableStateOf(targetWeb.title) }
         var edEmoji by remember(targetWeb) { mutableStateOf(targetWeb.emoji) }
         var edUrl by remember(targetWeb) { mutableStateOf(targetWeb.url) }
@@ -883,6 +956,14 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
             title = { Text("🌐 Web Kısayolunu Düzenle", color = theme.textPrimary) },
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { moveWebShortcut(targetWeb.id, -1) }, enabled = webIdx > 0, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Sola Taşı", fontSize = 12.sp)
+                        }
+                        OutlinedButton(onClick = { moveWebShortcut(targetWeb.id, 1) }, enabled = webIdx in 0 until webShortcuts.lastIndex, modifier = Modifier.weight(1f)) {
+                            Text("Sağa Taşı", fontSize = 12.sp); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))
+                        }
+                    }
                     OutlinedTextField(value = edTitle, onValueChange = { edTitle = it }, label = { Text("Kısayol Adı") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                     OutlinedTextField(value = edEmoji, onValueChange = { if (it.length <= 4) edEmoji = it }, label = { Text("Emoji İkonu") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                     OutlinedTextField(value = edUrl, onValueChange = { edUrl = it }, label = { Text("Web Adresi") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
@@ -980,15 +1061,26 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         )
     }
 
-    // 12C. UYGULAMA SEKME SEÇİMİ
+    // 12C. UYGULAMA SEKME SEÇİMİ & SIRA DEĞİŞTİRME
     appCategoryPickerTarget?.let { targetApp ->
-        val existing = pinnedAppEntries.find { it.packageName == targetApp.packageName }
+        val appIdx = pinnedAppEntries.indexOfFirst { it.packageName == targetApp.packageName }
+        val existing = if (appIdx >= 0) pinnedAppEntries[appIdx] else null
         AlertDialog(
             onDismissRequest = { appCategoryPickerTarget = null },
             containerColor = theme.cardBg,
             title = { Text("📱 ${targetApp.label}", color = theme.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (existing != null) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedButton(onClick = { movePinnedApp(targetApp.packageName, -1) }, enabled = appIdx > 0, modifier = Modifier.weight(1f)) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Sola Taşı", fontSize = 12.sp)
+                            }
+                            OutlinedButton(onClick = { movePinnedApp(targetApp.packageName, 1) }, enabled = appIdx in 0 until pinnedAppEntries.lastIndex, modifier = Modifier.weight(1f)) {
+                                Text("Sağa Taşı", fontSize = 12.sp); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))
+                            }
+                        }
+                    }
                     Column(modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         categoryTabs.forEach { tab ->
                             val isCur = existing?.category.equals(tab.name, true)
@@ -1035,7 +1127,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         )
     }
 
-    // 14. NOTLARIM PENCERESİ
+    // 14. NOTLARIM & SESLİ NOT DEŞİFRESİ PENCERESİ
     if (showNotesDialog) {
         var newNote by remember { mutableStateOf("") }
         AlertDialog(
@@ -1043,11 +1135,17 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
             containerColor = theme.cardBg,
             title = { Text("📌 Hızlı Notlarım (${notesList.size})", color = theme.textPrimary) },
             text = {
-                Column(modifier = Modifier.heightIn(max = 360.dp)) {
+                Column(modifier = Modifier.heightIn(max = 380.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         OutlinedTextField(value = newNote, onValueChange = { newNote = it }, placeholder = { Text("Yeni not yaz...", fontSize = 13.sp, color = theme.textSecondary) }, modifier = Modifier.weight(1f), singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                         Spacer(Modifier.width(6.dp))
+                        IconButton(onClick = { startVoiceMemo() }, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Color(0xFFFF9F0A))) { Icon(Icons.Default.Mic, "Sesli Not", tint = Color.White) }
+                        Spacer(Modifier.width(4.dp))
                         IconButton(onClick = { if (newNote.isNotBlank()) { saveNotesList(listOf(NoteItem(UUID.randomUUID().toString(), newNote.trim(), SimpleDateFormat("d MMM HH:mm", Locale("tr")).format(Date()))) + notesList); newNote = "" } }, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(theme.primaryAccent)) { Icon(Icons.Default.Add, null, tint = Color.White) }
+                    }
+                    if (isVoiceNoteProcessing) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("🎙️ Sesli not başlıklandırılıp düzenleniyor...", color = theme.primaryAccent, fontSize = 12.sp)
                     }
                     Spacer(Modifier.height(10.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1064,24 +1162,40 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         )
     }
 
-    // 15. UYGULAMA ARŞİVİ
+    // 15. UYGULAMA ARŞİVİ (Uygulama Gizleme & Geri Getirme Destekli)
     if (showAppDrawer) {
         ModalBottomSheet(onDismissRequest = { showAppDrawer = false; searchQuery = "" }, containerColor = theme.cardBg) {
             Column(modifier = Modifier.fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
-                Text("Uygulama Arşivi (${allApps.size})", color = theme.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("Uygulama Arşivi (${allApps.size - hiddenAppPackages.size})", color = theme.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    if (hiddenAppPackages.isNotEmpty()) {
+                        TextButton(onClick = { showHiddenInDrawer = !showHiddenInDrawer }) {
+                            Text(if (showHiddenInDrawer) "Gizlileri Sakla" else "Gizliler (${hiddenAppPackages.size})", color = theme.primaryAccent, fontSize = 12.sp)
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it }, placeholder = { Text("Uygulama ara...", color = theme.textSecondary) }, leadingIcon = { Icon(Icons.Default.Search, null, tint = theme.textSecondary) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                 Spacer(Modifier.height(12.dp))
-                val filtered = remember(allApps, searchQuery) { if (searchQuery.isBlank()) allApps else allApps.filter { it.label.contains(searchQuery, true) } }
+                val filtered = remember(allApps, searchQuery, hiddenAppPackages, showHiddenInDrawer) {
+                    allApps
+                        .filter { showHiddenInDrawer || !hiddenAppPackages.contains(it.packageName) }
+                        .filter { searchQuery.isBlank() || it.label.contains(searchQuery, true) }
+                }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered) { app ->
                         val entry = pinnedAppEntries.find { it.packageName == app.packageName }
-                        Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(theme.surfaceBg).clickable { showAppDrawer = false; launchApp(app.packageName) }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        val isHidden = hiddenAppPackages.contains(app.packageName)
+                        Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(theme.surfaceBg).alpha(if (isHidden) 0.55f else 1f).clickable { showAppDrawer = false; launchApp(app.packageName) }.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Image(painter = rememberDrawablePainter(app.icon), contentDescription = app.label, modifier = Modifier.size(46.dp).clip(RoundedCornerShape(13.dp)))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(app.label, color = theme.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                                 if (entry != null) Text("📌 ${entry.category}", color = theme.primaryAccent, fontSize = 11.sp)
+                                if (isHidden) Text("🙈 Gizli", color = Color(0xFFFF9F0A), fontSize = 11.sp)
+                            }
+                            IconButton(onClick = { toggleHideApp(app.packageName); Toast.makeText(context, if (isHidden) "${app.label} görünür yapıldı" else "${app.label} gizlendi", Toast.LENGTH_SHORT).show() }) {
+                                Icon(if (isHidden) Icons.Default.Add else Icons.Default.Close, "Gizle/Göster", tint = theme.textSecondary, modifier = Modifier.size(18.dp))
                             }
                             IconButton(onClick = {
                                 if (entry == null && selectedCategory != "Tümü") { assignAppToCategory(app.packageName, selectedCategory); Toast.makeText(context, "${app.label} → $selectedCategory", Toast.LENGTH_SHORT).show() }
@@ -1180,7 +1294,8 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                             if (!pasted.isNullOrBlank() && importBackupJson(prefs, pasted)) {
                                 apiKey = prefs.getString("gemini_api_key", "") ?: ""; tempKey = apiKey
                                 webShortcuts = loadWebShortcuts(prefs); quickChips = loadQuickChips(prefs); notesList = loadNotes(prefs)
-                                favoriteContacts = loadFavoriteContacts(prefs); categoryTabs = loadCategoryTabs(prefs); pinnedAppEntries = loadPinnedAppEntries(prefs); customDockPackages = loadCustomDockPackages(prefs)
+                                favoriteContacts = loadFavoriteContacts(prefs); categoryTabs = loadCategoryTabs(prefs); pinnedAppEntries = loadPinnedAppEntries(prefs)
+                                customDockPackages = loadCustomDockPackages(prefs); hiddenAppPackages = loadHiddenPackages(prefs)
                                 Toast.makeText(context, "✅ Geri yüklendi", Toast.LENGTH_SHORT).show()
                             }
                         }, modifier = Modifier.weight(1f)) { Text("📥 Geri Yükle", fontSize = 11.sp) }
@@ -1234,6 +1349,13 @@ fun ControlCenterTile(modifier: Modifier = Modifier, icon: ImageVector, title: S
 }
 
 // YARDIMCI FONKSİYONLAR
+
+fun saveHiddenPackages(prefs: SharedPreferences, set: Set<String>) {
+    prefs.edit().putStringSet("hidden_apps_v13", set).apply()
+}
+
+fun loadHiddenPackages(prefs: SharedPreferences): Set<String> =
+    prefs.getStringSet("hidden_apps_v13", emptySet()) ?: emptySet()
 
 fun saveCustomDockPackages(prefs: SharedPreferences, list: List<String>) {
     val arr = JSONArray().apply { list.take(4).forEach { put(it) } }
@@ -1389,11 +1511,14 @@ fun exportBackupJson(prefs: SharedPreferences): String = JSONObject().apply {
     put("category_tabs_v9_json", prefs.getString("category_tabs_v9_json", "[]"))
     put("pinned_apps_v10_json", prefs.getString("pinned_apps_v10_json", "[]"))
     put("custom_dock_v12_json", prefs.getString("custom_dock_v12_json", "[]"))
+    put("hidden_apps_v13", JSONArray((prefs.getStringSet("hidden_apps_v13", emptySet()) ?: emptySet()).toList()))
 }.toString()
 
 fun importBackupJson(prefs: SharedPreferences, jsonStr: String): Boolean = try {
     val obj = JSONObject(jsonStr)
     if (!obj.optBoolean("aihub_backup_v1", false)) false else {
+        val hiddenSet = mutableSetOf<String>()
+        obj.optJSONArray("hidden_apps_v13")?.let { arr -> for (i in 0 until arr.length()) hiddenSet.add(arr.getString(i)) }
         prefs.edit()
             .putString("gemini_api_key", obj.optString("gemini_api_key", ""))
             .putString("gemini_model", obj.optString("gemini_model", "gemini-2.5-flash-lite"))
@@ -1407,6 +1532,7 @@ fun importBackupJson(prefs: SharedPreferences, jsonStr: String): Boolean = try {
             .putString("category_tabs_v9_json", obj.optString("category_tabs_v9_json", "[]"))
             .putString("pinned_apps_v10_json", obj.optString("pinned_apps_v10_json", "[]"))
             .putString("custom_dock_v12_json", obj.optString("custom_dock_v12_json", "[]"))
+            .putStringSet("hidden_apps_v13", hiddenSet)
             .putBoolean("defaults_seeded_v2", true)
             .apply()
         true
