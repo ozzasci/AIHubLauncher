@@ -6,9 +6,7 @@ import android.app.Activity
 import android.app.WallpaperManager
 import android.content.*
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
+import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.graphics.pdf.PdfRenderer
 import android.hardware.camera2.CameraManager
@@ -30,11 +28,10 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -52,10 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -68,10 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.google.accompanist.drawablepainter.rememberDrawablePainter
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -95,6 +86,11 @@ data class FavoriteContact(val id: String, val name: String, val phoneNumber: St
 data class PendingContactAction(val type: String, val contactName: String, val messageBody: String = "")
 data class WordEntry(val lang: String, val word: String, val reading: String, val meaning: String)
 data class AttachedDocument(val fileName: String, val textContent: String?, val pdfPagesBase64: List<String> = emptyList())
+
+sealed class HomeGridItem {
+    data class App(val app: AppInfo) : HomeGridItem()
+    data class Web(val web: WebShortcut) : HomeGridItem()
+}
 
 data class AppThemeColors(
     val id: String, val name: String, val previewColor: Color,
@@ -233,8 +229,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
     var isGridExpanded by remember { mutableStateOf(prefs.getBoolean("grid_expanded", true)) }
     var selectedCategory by remember { mutableStateOf("Tümü") }
     var isFlashlightOn by remember { mutableStateOf(false) }
-
-    // Üst taraftaki ✨ Gemini butonuna dokununca açılıp kapanan asistan paneli
     var isGeminiPanelOpen by remember { mutableStateOf(false) }
 
     val theme = remember(selectedThemeId) { APP_THEMES.find { it.id == selectedThemeId } ?: APP_THEMES[1] }
@@ -283,9 +277,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
     var weatherText by remember { mutableStateOf("🌤️ --°C") }
     val wallpaperDrawable = remember(useWallpaper) { if (useWallpaper) loadSystemWallpaperSafely(context) else null }
 
-    val chatMessages = remember {
-        mutableStateListOf<ChatMessage>().apply { addAll(loadChatHistory(prefs).filter { !it.isSystem }) }
-    }
+    val chatMessages = remember { mutableStateListOf<ChatMessage>().apply { addAll(loadChatHistory(prefs).filter { !it.isSystem }) } }
     val listState = rememberLazyListState()
 
     LaunchedEffect(Unit) {
@@ -294,8 +286,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
             val now = Date()
             currentTime = SimpleDateFormat("HH:mm", Locale("tr")).format(now)
             currentDate = SimpleDateFormat("d MMMM EEEE", Locale("tr")).format(now)
-            val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-            batteryLevel = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            batteryLevel = (context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             delay(15000)
         }
     }
@@ -303,35 +294,30 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
 
     val displayedApps = remember(allApps, pinnedAppEntries, selectedCategory) {
         val appMap = allApps.associateBy { it.packageName }
-        pinnedAppEntries.mapNotNull { entry ->
-            val app = appMap[entry.packageName] ?: return@mapNotNull null
-            if (selectedCategory == "Tümü" || entry.category.equals(selectedCategory, ignoreCase = true)) app else null
-        }
+        pinnedAppEntries.mapNotNull { e -> appMap[e.packageName]?.takeIf { selectedCategory == "Tümü" || e.category.equals(selectedCategory, true) } }
     }
     val displayedWebShortcuts = remember(webShortcuts, selectedCategory) {
-        if (selectedCategory == "Tümü") webShortcuts else webShortcuts.filter { it.category.equals(selectedCategory, ignoreCase = true) }
+        if (selectedCategory == "Tümü") webShortcuts else webShortcuts.filter { it.category.equals(selectedCategory, true) }
+    }
+    val combinedGridItems = remember(displayedApps, displayedWebShortcuts) {
+        displayedApps.map { HomeGridItem.App(it) } + displayedWebShortcuts.map { HomeGridItem.Web(it) }
     }
 
-    // Bugün en çok açılan ilk 4 uygulama
     val topUsedApps = remember(allApps, appUsageMap, hiddenAppPackages) {
         val appMap = allApps.associateBy { it.packageName }
         appUsageMap.entries
             .filter { it.value > 0 && !hiddenAppPackages.contains(it.key) && appMap.containsKey(it.key) }
             .sortedByDescending { it.value }
             .take(4)
-            .mapNotNull { entry -> appMap[entry.key]?.let { it to entry.value } }
+            .mapNotNull { e -> appMap[e.key]?.let { it to e.value } }
     }
 
     fun toggleFlashlight() {
         try {
             val cm = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
             val id = cm.cameraIdList.firstOrNull() ?: return
-            val next = !isFlashlightOn
-            cm.setTorchMode(id, next)
-            isFlashlightOn = next
-        } catch (_: Exception) {
-            Toast.makeText(context, "El feneri kontrol edilemedi", Toast.LENGTH_SHORT).show()
-        }
+            val next = !isFlashlightOn; cm.setTorchMode(id, next); isFlashlightOn = next
+        } catch (_: Exception) { Toast.makeText(context, "El feneri kontrol edilemedi", Toast.LENGTH_SHORT).show() }
     }
 
     fun openSystemSettingsSafe(action: String, msg: String) {
@@ -349,52 +335,38 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
 
     fun launchApp(pkg: String) {
         val i = context.packageManager.getLaunchIntentForPackage(pkg)
-        if (i != null) {
-            appUsageMap = recordAppLaunchUsage(prefs, pkg)
-            context.startActivity(i)
-        } else {
-            Toast.makeText(context, "Uygulama açılamadı", Toast.LENGTH_SHORT).show()
-        }
+        if (i != null) { appUsageMap = recordAppLaunchUsage(prefs, pkg); context.startActivity(i) }
+        else Toast.makeText(context, "Uygulama açılamadı", Toast.LENGTH_SHORT).show()
     }
 
     fun openWebUrl(url: String) {
-        try {
-            val fixed = if (!url.contains("://")) "https://$url" else url
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fixed)))
-        } catch (_: Exception) { Toast.makeText(context, "Bağlantı açılamadı", Toast.LENGTH_SHORT).show() }
+        try { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(if (!url.contains("://")) "https://$url" else url))) }
+        catch (_: Exception) { Toast.makeText(context, "Bağlantı açılamadı", Toast.LENGTH_SHORT).show() }
     }
 
     fun savePinnedAppList(list: List<PinnedAppEntry>) { pinnedAppEntries = list; savePinnedAppEntries(prefs, list) }
     fun assignAppToCategory(pkg: String, cat: String) { savePinnedAppList(pinnedAppEntries.filterNot { it.packageName == pkg } + PinnedAppEntry(pkg, cat)) }
     fun unpinApp(pkg: String) { savePinnedAppList(pinnedAppEntries.filterNot { it.packageName == pkg }) }
-
     fun movePinnedApp(pkg: String, delta: Int) {
         val idx = pinnedAppEntries.indexOfFirst { it.packageName == pkg }
-        val target = idx + delta
-        if (idx >= 0 && target in pinnedAppEntries.indices) {
-            val m = pinnedAppEntries.toMutableList()
-            Collections.swap(m, idx, target)
-            savePinnedAppList(m)
+        if (idx >= 0 && (idx + delta) in pinnedAppEntries.indices) {
+            val m = pinnedAppEntries.toMutableList(); Collections.swap(m, idx, idx + delta); savePinnedAppList(m)
         }
     }
 
+    fun saveWebShortcutList(list: List<WebShortcut>) { webShortcuts = list; saveWebShortcuts(prefs, list) }
     fun moveWebShortcut(id: String, delta: Int) {
         val idx = webShortcuts.indexOfFirst { it.id == id }
-        val target = idx + delta
-        if (idx >= 0 && target in webShortcuts.indices) {
-            val m = webShortcuts.toMutableList()
-            Collections.swap(m, idx, target)
-            saveWebShortcutList(m)
+        if (idx >= 0 && (idx + delta) in webShortcuts.indices) {
+            val m = webShortcuts.toMutableList(); Collections.swap(m, idx, idx + delta); saveWebShortcutList(m)
         }
     }
 
     fun toggleHideApp(pkg: String) {
         val updated = hiddenAppPackages.toMutableSet().apply { if (contains(pkg)) remove(pkg) else add(pkg) }
-        hiddenAppPackages = updated
-        saveHiddenPackages(prefs, updated)
+        hiddenAppPackages = updated; saveHiddenPackages(prefs, updated)
     }
 
-    fun saveWebShortcutList(list: List<WebShortcut>) { webShortcuts = list; saveWebShortcuts(prefs, list) }
     fun saveQuickChipList(list: List<QuickPromptChip>) { quickChips = list; saveQuickChips(prefs, list) }
     fun saveNotesList(list: List<NoteItem>) { notesList = list; saveNotes(prefs, list) }
     fun saveFavContactList(list: List<FavoriteContact>) { favoriteContacts = list; saveFavoriteContacts(prefs, list) }
@@ -413,19 +385,9 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 if (apiKey.isNotBlank()) {
                     isVoiceNoteProcessing = true
                     coroutineScope.launch {
-                        val formatted = callGeminiApiMultimodal(
-                            apiKey = apiKey,
-                            model = selectedModel,
-                            systemInstructionText = "Kullanıcının sesli notunu kısa bir başlıkla düzenli ve okunaklı Türkçe nota dönüştür. Yalnızca düzenlenmiş notu yaz.",
-                            history = listOf(ChatMessage("Şu sesli notu başlıklandırıp düzenle: $spoken", true)),
-                            latestOverridePrompt = "Şu sesli notu başlıklandırıp düzenle: $spoken",
-                            imageBitmap = null,
-                            pdfPagesBase64 = emptyList(),
-                            useGoogleSearch = false
-                        )
+                        val formatted = callGeminiApiMultimodal(apiKey, selectedModel, "Kullanıcının sesli notunu kısa bir başlıkla düzenli Türkçe nota dönüştür.", listOf(ChatMessage("Şu sesli notu başlıklandırıp düzenle: $spoken", true)), "Şu sesli notu başlıklandırıp düzenle: $spoken", null, emptyList(), false)
                         isVoiceNoteProcessing = false
-                        val finalNote = if (formatted.startsWith("❌")) "🎙️ $spoken" else "🎙️ $formatted"
-                        saveNotesList(listOf(NoteItem(UUID.randomUUID().toString(), finalNote, dateStr)) + notesList)
+                        saveNotesList(listOf(NoteItem(UUID.randomUUID().toString(), if (formatted.startsWith("❌")) "🎙️ $spoken" else "🎙️ $formatted", dateStr)) + notesList)
                         Toast.makeText(context, "🎙️ Sesli not kaydedildi", Toast.LENGTH_SHORT).show()
                     }
                 } else {
@@ -437,21 +399,19 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
     }
 
     fun startVoiceMemo() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "Sesli notunuzu söyleyin...")
-        }
-        try { voiceMemoLauncher.launch(intent) } catch (_: Exception) {
-            Toast.makeText(context, "Ses tanıma servisi bulunamadı", Toast.LENGTH_SHORT).show()
-        }
+        try {
+            voiceMemoLauncher.launch(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+            })
+        } catch (_: Exception) { Toast.makeText(context, "Ses tanıma servisi bulunamadı", Toast.LENGTH_SHORT).show() }
     }
 
     fun dialDirect(name: String, phone: String) {
         try {
             context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:${Uri.encode(phone)}")).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
             addMessageAndSave(ChatMessage("📞 $name ($phone) arama ekranına yazıldı.", false))
-        } catch (e: Exception) { addMessageAndSave(ChatMessage("⚠️ Arama ekranı açılamadı: ${e.localizedMessage}", false)) }
+        } catch (e: Exception) { addMessageAndSave(ChatMessage("⚠️ Arama açılamadı: ${e.localizedMessage}", false)) }
     }
 
     fun openWhatsAppDirect(name: String, phone: String, message: String = "") {
@@ -459,13 +419,14 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         val waUrl = if (message.isNotBlank()) "https://api.whatsapp.com/send?phone=$intl&text=${URLEncoder.encode(message, "UTF-8")}" else "https://api.whatsapp.com/send?phone=$intl"
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(waUrl)).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-            addMessageAndSave(ChatMessage("💬 $name için WhatsApp sohbeti açıldı${if (message.isNotBlank()) ": \"$message\"" else ""}", false))
+            addMessageAndSave(ChatMessage("💬 $name için WhatsApp açıldı${if (message.isNotBlank()) ": \"$message\"" else ""}", false))
         } catch (e: Exception) { addMessageAndSave(ChatMessage("⚠️ WhatsApp açılamadı: ${e.localizedMessage}", false)) }
     }
 
     fun executeContactAction(action: PendingContactAction) {
-        val match = findContactByName(context, action.contactName)
-        if (match == null) { addMessageAndSave(ChatMessage("🔍 Rehberde \"${action.contactName}\" ile eşleşen kayıt bulunamadı.", false)); return }
+        val match = findContactByName(context, action.contactName) ?: run {
+            addMessageAndSave(ChatMessage("🔍 Rehberde \"${action.contactName}\" bulunamadı.", false)); return
+        }
         when (action.type) {
             "CALL" -> dialDirect(match.name, match.phoneNumber)
             "WHATSAPP" -> openWhatsAppDirect(match.name, match.phoneNumber, action.messageBody)
@@ -485,11 +446,12 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
     }
 
     val contactPickerLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { uri ->
-        if (uri != null) {
-            val picked = resolvePickedContact(context, uri)
-            if (picked != null && favoriteContacts.size < MAX_FAVORITE_CONTACTS) {
-                saveFavContactList(favoriteContacts + FavoriteContact(UUID.randomUUID().toString(), picked.name, picked.phoneNumber))
-                Toast.makeText(context, "${picked.name} eklendi", Toast.LENGTH_SHORT).show()
+        uri?.let {
+            resolvePickedContact(context, it)?.let { picked ->
+                if (favoriteContacts.size < MAX_FAVORITE_CONTACTS) {
+                    saveFavContactList(favoriteContacts + FavoriteContact(UUID.randomUUID().toString(), picked.name, picked.phoneNumber))
+                    Toast.makeText(context, "${picked.name} eklendi", Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -500,25 +462,18 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
     }
 
     fun tryExecuteDeviceCommand(query: String): Boolean {
-        val trimmed = query.trim()
-        val lower = trimmed.lowercase(Locale("tr"))
-
+        val trimmed = query.trim(); val lower = trimmed.lowercase(Locale("tr"))
         val mathCleaned = trimmed.replace(",", ".").replace("x", "*").replace("×", "*").replace("÷", "/")
         if (mathCleaned.matches(Regex("^[0-9+\\-*/().\\s]+$")) && mathCleaned.any { it in "+-*/" }) {
             evaluateSimpleMath(mathCleaned)?.takeIf { !it.isNaN() && !it.isInfinite() }?.let {
-                addMessageAndSave(ChatMessage("🧮 Sonuç: ${DecimalFormat("#,##0.####").format(it)}", false))
-                return true
+                addMessageAndSave(ChatMessage("🧮 Sonuç: ${DecimalFormat("#,##0.####").format(it)}", false)); return true
             }
         }
-
         Regex("(\\d+)\\s*gün\\s*(sonra|sonrası|önce|öncesi)").find(lower)?.let { m ->
             val days = m.groupValues[1].toIntOrNull() ?: return@let
-            val dir = if (m.groupValues[2].startsWith("önce")) -1 else 1
-            val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, days * dir) }
-            addMessageAndSave(ChatMessage("📅 ${SimpleDateFormat("d MMMM yyyy EEEE", Locale("tr")).format(cal.time)}", false))
-            return true
+            val cal = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, days * if (m.groupValues[2].startsWith("önce")) -1 else 1) }
+            addMessageAndSave(ChatMessage("📅 ${SimpleDateFormat("d MMMM yyyy EEEE", Locale("tr")).format(cal.time)}", false)); return true
         }
-
         if (lower.contains("whatsapp") || lower.contains("vatsap")) {
             var rawName = ""; var rawMsg = ""
             val mA = Regex("^(.+?)(?:['’]?(?:e|a|ye|ya))\\s+(?:whatsapp|vatsap)(?:['’]?(?:tan|ten|dan|den|ta|te|da|de|'ı|'i|ı|i))?\\s*(?:mesaj(?:ı|ini|ını)?\\s*)?(?:yaz|gönder|yolla|ilet|at)?\\s*[:\\-]?\\s*(.*)$", RegexOption.IGNORE_CASE).find(trimmed)
@@ -533,7 +488,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 if (cleanName.isNotEmpty()) { requestContactAction(PendingContactAction("WHATSAPP", cleanName, cleanMsg)); return true }
             }
         }
-
         if (lower.contains("sms at") || lower.contains("sms gönder") || lower.contains("mesaj at") || lower.contains("mesaj gönder")) {
             Regex("^(.+?)(?:['’]?(?:e|a|ye|ya))\\s+(?:sms|mesaj)\\s+(?:at|gönder|yolla)\\s*[:\\-]?\\s*(.*)$", RegexOption.IGNORE_CASE).find(trimmed)?.let { m ->
                 val cleanName = m.groupValues[1].replace(Regex("(?i)\\s+(bey|hanım|abi|abla|hocam)$"), "").trim()
@@ -541,38 +495,30 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 if (cleanName.isNotEmpty()) { requestContactAction(PendingContactAction("SMS", cleanName, cleanMsg)); return true }
             }
         }
-
         if (lower.contains("yol tarifi") || lower.contains("rota çiz") || lower.contains("navigasyon") || lower.contains("haritada")) {
             val dest = trimmed.replace(Regex("(?i)(yol\\s+tarifi(\\s+başlat|\\s+ver|\\s+al)?|rota\\s+çiz|navigasyon(\\s+başlat)?|haritada\\s+(aç|ara|göster))"), "").replace(Regex("[’']?(e|a|ye|ya|ne|na)$", RegexOption.IGNORE_CASE), "").trim()
             if (dest.isNotEmpty()) {
                 val uri = if (lower.contains("yol tarifi") || lower.contains("rota") || lower.contains("navigasyon")) Uri.parse("google.navigation:q=${Uri.encode(dest)}") else Uri.parse("geo:0,0?q=${Uri.encode(dest)}")
                 try { context.startActivity(Intent(Intent.ACTION_VIEW, uri).apply { setPackage("com.google.android.apps.maps"); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }) }
                 catch (_: Exception) { openWebUrl("https://www.google.com/maps/search/?api=1&query=${URLEncoder.encode(dest, "UTF-8")}") }
-                addMessageAndSave(ChatMessage("🗺️ \"$dest\" için harita açıldı.", false))
-                return true
+                addMessageAndSave(ChatMessage("🗺️ \"$dest\" için harita açıldı.", false)); return true
             }
         }
-
         if (lower.contains("alarm")) {
-            val tm = Regex("(\\d{1,2})[:.\\s](\\d{2})").find(lower)
-            val hm = Regex("(?:saat\\s+)?(\\d{1,2})").find(lower)
-            val h = tm?.groupValues?.get(1)?.toIntOrNull() ?: hm?.groupValues?.get(1)?.toIntOrNull()
-            val min = tm?.groupValues?.get(2)?.toIntOrNull() ?: 0
+            val tm = Regex("(\\d{1,2})[:.\\s](\\d{2})").find(lower); val hm = Regex("(?:saat\\s+)?(\\d{1,2})").find(lower)
+            val h = tm?.groupValues?.get(1)?.toIntOrNull() ?: hm?.groupValues?.get(1)?.toIntOrNull(); val min = tm?.groupValues?.get(2)?.toIntOrNull() ?: 0
             if (h != null && h in 0..23 && min in 0..59) {
                 try {
                     context.startActivity(Intent(AlarmClock.ACTION_SET_ALARM).apply { putExtra(AlarmClock.EXTRA_HOUR, h); putExtra(AlarmClock.EXTRA_MINUTES, min); putExtra(AlarmClock.EXTRA_SKIP_UI, false); addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                    addMessageAndSave(ChatMessage("⏰ ${String.format(Locale.US, "%02d:%02d", h, min)} alarmı açıldı.", false))
-                    return true
+                    addMessageAndSave(ChatMessage("⏰ ${String.format(Locale.US, "%02d:%02d", h, min)} alarmı açıldı.", false)); return true
                 } catch (_: Exception) {}
             }
         }
-
         if (lower.endsWith(" ara") || lower.contains(" numarasını ara")) {
             val digits = trimmed.replace(Regex("[^0-9+]"), "")
             if (digits.length >= 3) {
                 context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$digits")).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) })
-                addMessageAndSave(ChatMessage("📞 $digits arama ekranına yazıldı.", false))
-                return true
+                addMessageAndSave(ChatMessage("📞 $digits arama ekranına yazıldı.", false)); return true
             } else {
                 val cleaned = trimmed.replace(Regex("(?i)(numarasını\\s+ara|ara)$"), "").replace(Regex("[’']\\s*(i|ı|u|ü|yi|yı|yu|yü|e|a|ye|ya|ni|nı|nu|nü)$", RegexOption.IGNORE_CASE), "").replace(Regex("(?i)\\s+(bey|hanım|abi|abla|hocam)$"), "").trim()
                 if (cleaned.isNotEmpty()) { requestContactAction(PendingContactAction("CALL", cleaned)); return true }
@@ -601,8 +547,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
             }
         }
         if (query.isEmpty()) return
-        isGeminiPanelOpen = true
-        attachedBitmap = null; attachedDoc = null
+        isGeminiPanelOpen = true; attachedBitmap = null; attachedDoc = null
 
         val userMsgText = if (currentDoc?.textContent != null) "$query\n\n[Belge: ${currentDoc.fileName}]\n${currentDoc.textContent.take(14000)}" else query
         addMessageAndSave(ChatMessage(query, isUser = true, hasImage = currentImage != null, attachmentName = currentDoc?.fileName))
@@ -612,8 +557,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
             val content = query.replaceFirst(Regex("^(not al|not ekle|kaydet)\\s*:?\\s*", RegexOption.IGNORE_CASE), "").trim()
             if (content.isNotEmpty()) {
                 saveNotesList(listOf(NoteItem(UUID.randomUUID().toString(), content, SimpleDateFormat("d MMM HH:mm", Locale("tr")).format(Date()))) + notesList)
-                addMessageAndSave(ChatMessage("📌 Not kaydedildi: \"$content\"", false))
-                return
+                addMessageAndSave(ChatMessage("📌 Not kaydedildi: \"$content\"", false)); return
             }
         }
         if (currentImage == null && currentDoc == null && tryExecuteDeviceCommand(query)) return
@@ -630,8 +574,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         isLoading = true
         coroutineScope.launch {
             val reply = callGeminiApiMultimodal(apiKey, selectedModel, systemPrompt, chatMessages.toList(), userMsgText, currentImage, currentDoc?.pdfPagesBase64 ?: emptyList(), enableWebSearch && !hasMedia && currentDoc == null)
-            isLoading = false
-            addMessageAndSave(ChatMessage(reply, false))
+            isLoading = false; addMessageAndSave(ChatMessage(reply, false))
             if (autoSpeak && !reply.startsWith("❌")) tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, null)
             if (chatMessages.isNotEmpty()) listState.animateScrollToItem(chatMessages.size - 1)
         }
@@ -686,31 +629,17 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                             }
                         }
                     }
-
-                    // Hava durumunun altındaki ✨ Gemini Butonu + Kontrol İkonları
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Surface(
                             color = if (isGeminiPanelOpen) theme.primaryAccent else glassSurfaceColor,
                             shape = CircleShape,
-                            modifier = Modifier
-                                .border(1.dp, theme.primaryAccent, CircleShape)
-                                .clickable { isGeminiPanelOpen = !isGeminiPanelOpen }
+                            modifier = Modifier.border(1.dp, theme.primaryAccent, CircleShape).clickable { isGeminiPanelOpen = !isGeminiPanelOpen }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
+                            Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text("✨", fontSize = 12.sp)
-                                Text(
-                                    text = if (isGeminiPanelOpen) "Gemini Açık" else "Gemini",
-                                    color = if (isGeminiPanelOpen) Color.White else theme.primaryAccent,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Text(if (isGeminiPanelOpen) "Gemini Açık" else "Gemini", color = if (isGeminiPanelOpen) Color.White else theme.primaryAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             }
                         }
-
                         Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(if (isFlashlightOn) Color(0xFFFFD60A) else glassSurfaceColor).border(1.dp, glassBorderColor, CircleShape).clickable { toggleFlashlight() }, contentAlignment = Alignment.Center) {
                             Icon(if (isFlashlightOn) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff, "El Feneri", tint = if (isFlashlightOn) Color.Black else theme.textPrimary, modifier = Modifier.size(15.dp))
                         }
@@ -762,7 +691,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 }
             }
 
-            // 3. ANA EKRAN SİMGE IZGARASI (Gemini kapalıyken tam ekrana yayılır)
+            // 3. YATAY KAYDIRMALI (SLIDE) iPHONE ANA EKRAN IZGARASI
             Surface(
                 color = glassCardColor,
                 shape = RoundedCornerShape(24.dp),
@@ -775,7 +704,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { isGridExpanded = !isGridExpanded; prefs.edit().putBoolean("grid_expanded", isGridExpanded).apply() }.padding(4.dp)) {
-                            Text("$selectedCategory (${displayedApps.size + displayedWebShortcuts.size})", color = theme.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Text("$selectedCategory (${combinedGridItems.size})", color = theme.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                             Spacer(Modifier.width(4.dp))
                             Icon(if (isGridExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, null, tint = theme.primaryAccent, modifier = Modifier.size(18.dp))
                         }
@@ -802,31 +731,120 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                         }
                     }
 
-                    if (displayedApps.isEmpty() && displayedWebShortcuts.isEmpty()) {
+                    if (combinedGridItems.isEmpty()) {
                         Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(glassSurfaceColor.copy(alpha = 0.5f)).border(1.dp, glassBorderColor, RoundedCornerShape(16.dp)).clickable { showAppDrawer = true }.padding(16.dp), contentAlignment = Alignment.Center) {
                             Text("\"$selectedCategory\" sekmesine + Uygulama veya + Web ekleyin", color = theme.textSecondary, fontSize = 12.sp)
                         }
                     } else {
-                        val gridMaxH = when {
-                            !isGeminiPanelOpen -> 620.dp
-                            isGridExpanded -> 220.dp
-                            else -> 98.dp
+                        val rowsPerPage = when {
+                            !isGeminiPanelOpen && isGridExpanded -> 4
+                            isGridExpanded -> 2
+                            else -> 1
                         }
-                        LazyVerticalGrid(columns = GridCells.Fixed(4), modifier = Modifier.heightIn(max = gridMaxH), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            items(displayedApps, key = { it.packageName }) { app ->
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = { launchApp(app.packageName) }, onLongClick = { appCategoryPickerTarget = app }).padding(vertical = 2.dp)) {
-                                    Image(painter = rememberDrawablePainter(app.icon), contentDescription = app.label, modifier = Modifier.size(56.dp).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)))
-                                    Spacer(Modifier.height(5.dp))
-                                    Text(app.label, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        val itemsPerPage = 4 * rowsPerPage
+                        val pages = remember(combinedGridItems, itemsPerPage) {
+                            combinedGridItems.chunked(itemsPerPage)
+                        }
+                        val pagerState = rememberPagerState(pageCount = { maxOf(1, pages.size) })
+
+                        LaunchedEffect(selectedCategory, pages.size) {
+                            if (pagerState.currentPage >= pages.size) {
+                                pagerState.scrollToPage(0)
+                            }
+                        }
+
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (!isGeminiPanelOpen) Modifier.weight(1f) else Modifier)
+                        ) { pageIndex ->
+                            val pageItems = pages.getOrElse(pageIndex) { emptyList() }
+                            val rows = pageItems.chunked(4)
+
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                rows.forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        rowItems.forEach { item ->
+                                            when (item) {
+                                                is HomeGridItem.App -> {
+                                                    val app = item.app
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .combinedClickable(
+                                                                onClick = { launchApp(app.packageName) },
+                                                                onLongClick = { appCategoryPickerTarget = app }
+                                                            )
+                                                            .padding(vertical = 2.dp)
+                                                    ) {
+                                                        Image(
+                                                            painter = rememberDrawablePainter(app.icon),
+                                                            contentDescription = app.label,
+                                                            modifier = Modifier.size(56.dp).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+                                                        )
+                                                        Spacer(Modifier.height(5.dp))
+                                                        Text(app.label, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                                    }
+                                                }
+                                                is HomeGridItem.Web -> {
+                                                    val web = item.web
+                                                    Column(
+                                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .clip(RoundedCornerShape(14.dp))
+                                                            .combinedClickable(
+                                                                onClick = { openWebUrl(web.url) },
+                                                                onLongClick = { editingWebShortcut = web }
+                                                            )
+                                                            .padding(vertical = 2.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier.size(56.dp).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(glassSurfaceColor).border(1.dp, theme.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Text(web.emoji, fontSize = 26.sp)
+                                                        }
+                                                        Spacer(Modifier.height(5.dp))
+                                                        Text(web.title, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        repeat(4 - rowItems.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
                                 }
                             }
-                            items(displayedWebShortcuts, key = { it.id }) { web ->
-                                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = { openWebUrl(web.url) }, onLongClick = { editingWebShortcut = web }).padding(vertical = 2.dp)) {
-                                    Box(modifier = Modifier.size(56.dp).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(glassSurfaceColor).border(1.dp, theme.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
-                                        Text(web.emoji, fontSize = 26.sp)
-                                    }
-                                    Spacer(Modifier.height(5.dp))
-                                    Text(web.title, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                        }
+
+                        // iPhone Tarzı Yatay Sayfa Göstergesi Noktaları (• •)
+                        if (pages.size > 1) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                repeat(pages.size) { dotIdx ->
+                                    val isCurrent = pagerState.currentPage == dotIdx
+                                    Box(
+                                        modifier = Modifier
+                                            .padding(horizontal = 3.dp)
+                                            .size(if (isCurrent) 8.dp else 6.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isCurrent) theme.primaryAccent else theme.textSecondary.copy(alpha = 0.4f))
+                                    )
                                 }
                             }
                         }
@@ -834,24 +852,16 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 }
             }
 
-            // 4. ✨ GEMINI BUTONUNA TIKLANINCA AÇILAN ASİSTAN PANELİ (Sohbet + Hızlı Butonlar + Mesaj Çubuğu)
+            // 4. ✨ GEMINI BUTONUNA TIKLANINCA AÇILAN ASİSTAN PANELİ
             if (isGeminiPanelOpen) {
                 Surface(
                     color = glassCardColor,
                     shape = RoundedCornerShape(22.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .border(1.dp, theme.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+                    modifier = Modifier.weight(1f).fillMaxWidth().border(1.dp, theme.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
                 ) {
                     if (chatMessages.isEmpty() && !isLoading) {
                         Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
-                            Text(
-                                "✨ Gemini Asistan hazır.\nAşağıdaki hızlı butonları seçin veya mesajınızı yazın.",
-                                color = theme.textSecondary,
-                                fontSize = 12.sp,
-                                textAlign = TextAlign.Center
-                            )
+                            Text("✨ Gemini Asistan hazır.\nAşağıdaki hızlı butonları seçin veya mesajınızı yazın.", color = theme.textSecondary, fontSize = 12.sp, textAlign = TextAlign.Center)
                         }
                     } else {
                         LazyColumn(state = listState, modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
@@ -881,7 +891,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                     }
                 }
 
-                // Mesaj Çubuğunun Üzerindeki Hızlı Komut Butonları
                 Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     quickChips.forEach { chip ->
                         Surface(color = glassCardColor, shape = CircleShape, modifier = Modifier.border(1.dp, glassBorderColor, CircleShape).clickable { if (chip.sendImmediately) handleUserQuery(chip.promptText) else chatInput = chip.promptText }) {
@@ -893,7 +902,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                     }
                 }
 
-                // Eklenen Görsel / Belge Önizleme
                 AnimatedVisibility(visible = attachedBitmap != null || attachedDoc != null) {
                     Surface(color = glassCardColor, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().border(1.dp, glassBorderColor, RoundedCornerShape(16.dp))) {
                         Row(modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -913,7 +921,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                     }
                 }
 
-                // İnce ve Uzun Mesaj Yazma Çubuğu
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(glassCardColor).border(1.dp, glassBorderColor, CircleShape).clickable { cameraLauncher.launch(null) }, contentAlignment = Alignment.Center) { Icon(Icons.Default.CameraAlt, null, tint = Color(0xFF30D158), modifier = Modifier.size(15.dp)) }
                     Spacer(Modifier.width(4.dp))
@@ -959,7 +966,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         }
     }
 
-    // 6. iOS KONTROL MERKEZİ PANELİ
+    // DİYALOG PENCERELERİ
     if (showControlCenter) {
         AlertDialog(
             onDismissRequest = { showControlCenter = false },
@@ -985,35 +992,31 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         )
     }
 
-    // 7. DOCK YUVASI ÖZELLEŞTİRME PENCERESİ
     editingDockSlotIndex?.let { slotIdx ->
-        val filteredDock = remember(allApps, dockSearchQuery) { if (dockSearchQuery.isBlank()) allApps else allApps.filter { it.label.contains(dockSearchQuery, ignoreCase = true) } }
+        val filteredDock = remember(allApps, dockSearchQuery) { if (dockSearchQuery.isBlank()) allApps else allApps.filter { it.label.contains(dockSearchQuery, true) } }
         AlertDialog(
             onDismissRequest = { editingDockSlotIndex = null },
             containerColor = theme.cardBg,
-            title = { Text("📱 Dock ${slotIdx + 1}. Yuva Uygulaması", color = theme.textPrimary) },
+            title = { Text("📱 Dock ${slotIdx + 1}. Yuva", color = theme.textPrimary) },
             text = {
                 Column(modifier = Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(value = dockSearchQuery, onValueChange = { dockSearchQuery = it }, placeholder = { Text("Uygulama ara...", color = theme.textSecondary, fontSize = 13.sp) }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                     LazyColumn(modifier = Modifier.weight(1f, fill = false), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(filteredDock) { app ->
-                            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(theme.surfaceBg).clickable { setDockSlotPackage(slotIdx, app.packageName); editingDockSlotIndex = null; Toast.makeText(context, "${app.label} Dock'a sabitlendi", Toast.LENGTH_SHORT).show() }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(theme.surfaceBg).clickable { setDockSlotPackage(slotIdx, app.packageName); editingDockSlotIndex = null }.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Image(painter = rememberDrawablePainter(app.icon), contentDescription = app.label, modifier = Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)))
                                 Spacer(Modifier.width(10.dp))
                                 Text(app.label, color = theme.textPrimary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
-                    TextButton(onClick = { setDockSlotPackage(slotIdx, ""); editingDockSlotIndex = null }, modifier = Modifier.fillMaxWidth()) {
-                        Text("🔄 Varsayılan İkona Sıfırla", color = theme.primaryAccent, fontSize = 12.sp)
-                    }
+                    TextButton(onClick = { setDockSlotPackage(slotIdx, ""); editingDockSlotIndex = null }, modifier = Modifier.fillMaxWidth()) { Text("🔄 Varsayılan İkona Sıfırla", color = theme.primaryAccent, fontSize = 12.sp) }
                 }
             },
             confirmButton = { TextButton(onClick = { editingDockSlotIndex = null }) { Text("Kapat", color = theme.textSecondary) } }
         )
     }
 
-    // 8. WEB KISAYOLU DÜZENLEME / SIRALAMA / SEKMELER ARASI TAŞIMA
     editingWebShortcut?.let { targetWeb ->
         val webIdx = webShortcuts.indexOfFirst { it.id == targetWeb.id }
         var edTitle by remember(targetWeb) { mutableStateOf(targetWeb.title) }
@@ -1028,17 +1031,12 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
             text = {
                 Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { moveWebShortcut(targetWeb.id, -1) }, enabled = webIdx > 0, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Sola Taşı", fontSize = 12.sp)
-                        }
-                        OutlinedButton(onClick = { moveWebShortcut(targetWeb.id, 1) }, enabled = webIdx in 0 until webShortcuts.lastIndex, modifier = Modifier.weight(1f)) {
-                            Text("Sağa Taşı", fontSize = 12.sp); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))
-                        }
+                        OutlinedButton(onClick = { moveWebShortcut(targetWeb.id, -1) }, enabled = webIdx > 0, modifier = Modifier.weight(1f)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Sola Taşı", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { moveWebShortcut(targetWeb.id, 1) }, enabled = webIdx in 0 until webShortcuts.lastIndex, modifier = Modifier.weight(1f)) { Text("Sağa Taşı", fontSize = 12.sp); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp)) }
                     }
                     OutlinedTextField(value = edTitle, onValueChange = { edTitle = it }, label = { Text("Kısayol Adı") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
-                    OutlinedTextField(value = edEmoji, onValueChange = { if (it.length <= 4) edEmoji = it }, label = { Text("Emoji İkonu") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
+                    OutlinedTextField(value = edEmoji, onValueChange = { if (it.length <= 4) edEmoji = it }, label = { Text("Emoji") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                     OutlinedTextField(value = edUrl, onValueChange = { edUrl = it }, label = { Text("Web Adresi") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
-                    Text("Sekme Seçin (Taşımak için dokunun):", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         tabs.forEach { cat ->
                             val icon = categoryTabs.find { it.name == cat }?.icon ?: ""
@@ -1047,56 +1045,34 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                             }
                         }
                     }
-                    TextButton(onClick = { saveWebShortcutList(webShortcuts.filterNot { it.id == targetWeb.id }); editingWebShortcut = null; Toast.makeText(context, "${targetWeb.title} silindi", Toast.LENGTH_SHORT).show() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("🗑️ Bu Web Kısayolunu Sil", color = Color(0xFFFF453A), fontSize = 12.sp)
-                    }
+                    TextButton(onClick = { saveWebShortcutList(webShortcuts.filterNot { it.id == targetWeb.id }); editingWebShortcut = null }, modifier = Modifier.fillMaxWidth()) { Text("🗑️ Sil", color = Color(0xFFFF453A), fontSize = 12.sp) }
                 }
             },
-            confirmButton = {
-                Button(onClick = {
-                    if (edTitle.isNotBlank() && edUrl.isNotBlank()) {
-                        saveWebShortcutList(webShortcuts.map { if (it.id == targetWeb.id) it.copy(title = edTitle.trim(), emoji = edEmoji.trim().ifBlank { "🌐" }, url = edUrl.trim(), category = edCat) else it })
-                        editingWebShortcut = null
-                    }
-                }) { Text("Kaydet") }
-            },
+            confirmButton = { Button(onClick = { if (edTitle.isNotBlank() && edUrl.isNotBlank()) { saveWebShortcutList(webShortcuts.map { if (it.id == targetWeb.id) it.copy(title = edTitle.trim(), emoji = edEmoji.trim().ifBlank { "🌐" }, url = edUrl.trim(), category = edCat) else it }); editingWebShortcut = null } }) { Text("Kaydet") } },
             dismissButton = { TextButton(onClick = { editingWebShortcut = null }) { Text("İptal", color = theme.textSecondary) } }
         )
     }
 
-    // 9A. YENİ SEKME OLUŞTURMA
     if (showAddCategoryDialog) {
-        var newTabName by remember { mutableStateOf("") }
-        var selectedIcon by remember { mutableStateOf("📁") }
+        var newTabName by remember { mutableStateOf("") }; var selectedIcon by remember { mutableStateOf("📁") }
         AlertDialog(
             onDismissRequest = { showAddCategoryDialog = false },
             containerColor = theme.cardBg,
             title = { Text("🗂️ Yeni Sekme Oluştur", color = theme.textPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(value = newTabName, onValueChange = { newTabName = it }, label = { Text("Sekme Adı (Örn: Banka, Sınav)") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
+                    OutlinedTextField(value = newTabName, onValueChange = { newTabName = it }, label = { Text("Sekme Adı") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TAB_ICON_PRESETS.forEach { preset ->
-                            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(if (selectedIcon == preset) theme.primaryAccent else theme.surfaceBg).clickable { selectedIcon = preset }, contentAlignment = Alignment.Center) { Text(preset, fontSize = 18.sp) }
-                        }
+                        TAB_ICON_PRESETS.forEach { preset -> Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(if (selectedIcon == preset) theme.primaryAccent else theme.surfaceBg).clickable { selectedIcon = preset }, contentAlignment = Alignment.Center) { Text(preset, fontSize = 18.sp) } }
                     }
-                    OutlinedTextField(value = selectedIcon, onValueChange = { if (it.length <= 4) selectedIcon = it }, label = { Text("Özel Emoji Girin") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
+                    OutlinedTextField(value = selectedIcon, onValueChange = { if (it.length <= 4) selectedIcon = it }, label = { Text("Özel Emoji") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                 }
             },
-            confirmButton = {
-                Button(onClick = {
-                    val clean = newTabName.trim()
-                    if (clean.isNotEmpty() && !clean.equals("Tümü", true) && categoryTabs.none { it.name.equals(clean, true) }) {
-                        saveCategoryTabList(categoryTabs + CategoryTab(clean, selectedIcon.ifBlank { "📁" }, false))
-                        selectedCategory = clean; showAddCategoryDialog = false
-                    }
-                }) { Text("Oluştur") }
-            },
+            confirmButton = { Button(onClick = { val clean = newTabName.trim(); if (clean.isNotEmpty() && !clean.equals("Tümü", true) && categoryTabs.none { it.name.equals(clean, true) }) { saveCategoryTabList(categoryTabs + CategoryTab(clean, selectedIcon.ifBlank { "📁" }, false)); selectedCategory = clean; showAddCategoryDialog = false } }) { Text("Oluştur") } },
             dismissButton = { TextButton(onClick = { showAddCategoryDialog = false }) { Text("İptal", color = theme.textSecondary) } }
         )
     }
 
-    // 9B. SEKME DÜZENLEME / SIRALAMA
     editingTab?.let { targetTab ->
         val idx = categoryTabs.indexOfFirst { it.name == targetTab.name }
         var edIcon by remember(targetTab) { mutableStateOf(targetTab.icon) }
@@ -1107,24 +1083,14 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { if (idx > 0) { val m = categoryTabs.toMutableList(); Collections.swap(m, idx, idx - 1); saveCategoryTabList(m); editingTab = m[idx - 1] } }, enabled = idx > 0, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Sola Taşı", fontSize = 12.sp)
-                        }
-                        OutlinedButton(onClick = { if (idx in 0 until categoryTabs.lastIndex) { val m = categoryTabs.toMutableList(); Collections.swap(m, idx, idx + 1); saveCategoryTabList(m); editingTab = m[idx + 1] } }, enabled = idx in 0 until categoryTabs.lastIndex, modifier = Modifier.weight(1f)) {
-                            Text("Sağa Taşı", fontSize = 12.sp); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))
-                        }
+                        OutlinedButton(onClick = { if (idx > 0) { val m = categoryTabs.toMutableList(); Collections.swap(m, idx, idx - 1); saveCategoryTabList(m); editingTab = m[idx - 1] } }, enabled = idx > 0, modifier = Modifier.weight(1f)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Sola Taşı", fontSize = 12.sp) }
+                        OutlinedButton(onClick = { if (idx in 0 until categoryTabs.lastIndex) { val m = categoryTabs.toMutableList(); Collections.swap(m, idx, idx + 1); saveCategoryTabList(m); editingTab = m[idx + 1] } }, enabled = idx in 0 until categoryTabs.lastIndex, modifier = Modifier.weight(1f)) { Text("Sağa Taşı", fontSize = 12.sp); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp)) }
                     }
                     Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        TAB_ICON_PRESETS.forEach { preset ->
-                            Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(if (edIcon == preset) theme.primaryAccent else theme.surfaceBg).clickable { edIcon = preset }, contentAlignment = Alignment.Center) { Text(preset, fontSize = 18.sp) }
-                        }
+                        TAB_ICON_PRESETS.forEach { preset -> Box(modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(if (edIcon == preset) theme.primaryAccent else theme.surfaceBg).clickable { edIcon = preset }, contentAlignment = Alignment.Center) { Text(preset, fontSize = 18.sp) } }
                     }
-                    OutlinedTextField(value = edIcon, onValueChange = { if (it.length <= 4) edIcon = it }, label = { Text("Özel Emoji Simgesi") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
-                    if (!targetTab.isBuiltIn) {
-                        TextButton(onClick = { saveCategoryTabList(categoryTabs.filterNot { it.name == targetTab.name }); if (selectedCategory == targetTab.name) selectedCategory = "Tümü"; editingTab = null }, modifier = Modifier.fillMaxWidth()) {
-                            Text("🗑️ Bu Sekmeyi Sil", color = Color(0xFFFF453A), fontSize = 12.sp)
-                        }
-                    }
+                    OutlinedTextField(value = edIcon, onValueChange = { if (it.length <= 4) edIcon = it }, label = { Text("Özel Emoji") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
+                    if (!targetTab.isBuiltIn) TextButton(onClick = { saveCategoryTabList(categoryTabs.filterNot { it.name == targetTab.name }); if (selectedCategory == targetTab.name) selectedCategory = "Tümü"; editingTab = null }, modifier = Modifier.fillMaxWidth()) { Text("🗑️ Sil", color = Color(0xFFFF453A), fontSize = 12.sp) }
                 }
             },
             confirmButton = { Button(onClick = { saveCategoryTabList(categoryTabs.map { if (it.name == targetTab.name) it.copy(icon = edIcon.trim().ifBlank { "📁" }) else it }); editingTab = null }) { Text("Kaydet") } },
@@ -1132,7 +1098,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         )
     }
 
-    // 9C. UYGULAMA SEKME SEÇİMİ & SIRA DEĞİŞTİRME
     appCategoryPickerTarget?.let { targetApp ->
         val appIdx = pinnedAppEntries.indexOfFirst { it.packageName == targetApp.packageName }
         val existing = if (appIdx >= 0) pinnedAppEntries[appIdx] else null
@@ -1144,36 +1109,26 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (existing != null) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(onClick = { movePinnedApp(targetApp.packageName, -1) }, enabled = appIdx > 0, modifier = Modifier.weight(1f)) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Sola Taşı", fontSize = 12.sp)
-                            }
-                            OutlinedButton(onClick = { movePinnedApp(targetApp.packageName, 1) }, enabled = appIdx in 0 until pinnedAppEntries.lastIndex, modifier = Modifier.weight(1f)) {
-                                Text("Sağa Taşı", fontSize = 12.sp); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp))
-                            }
+                            OutlinedButton(onClick = { movePinnedApp(targetApp.packageName, -1) }, enabled = appIdx > 0, modifier = Modifier.weight(1f)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, null, Modifier.size(16.dp)); Spacer(Modifier.width(4.dp)); Text("Sola Taşı", fontSize = 12.sp) }
+                            OutlinedButton(onClick = { movePinnedApp(targetApp.packageName, 1) }, enabled = appIdx in 0 until pinnedAppEntries.lastIndex, modifier = Modifier.weight(1f)) { Text("Sağa Taşı", fontSize = 12.sp); Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Filled.ArrowForward, null, Modifier.size(16.dp)) }
                         }
                     }
                     Column(modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         categoryTabs.forEach { tab ->
                             val isCur = existing?.category.equals(tab.name, true)
                             Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (isCur) theme.primaryAccent.copy(alpha = 0.22f) else theme.surfaceBg).clickable { assignAppToCategory(targetApp.packageName, tab.name); appCategoryPickerTarget = null }.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(tab.icon, fontSize = 16.sp); Spacer(Modifier.width(8.dp))
-                                Text(tab.name, color = theme.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                Text(tab.icon, fontSize = 16.sp); Spacer(Modifier.width(8.dp)); Text(tab.name, color = theme.textPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
                                 if (isCur) Text("✔", color = theme.primaryAccent, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
-                    if (existing != null) {
-                        TextButton(onClick = { unpinApp(targetApp.packageName); appCategoryPickerTarget = null }, modifier = Modifier.fillMaxWidth()) {
-                            Text("🗑️ Ana Ekrandan Kaldır", color = Color(0xFFFF453A), fontSize = 12.sp)
-                        }
-                    }
+                    if (existing != null) TextButton(onClick = { unpinApp(targetApp.packageName); appCategoryPickerTarget = null }, modifier = Modifier.fillMaxWidth()) { Text("🗑️ Ana Ekrandan Kaldır", color = Color(0xFFFF453A), fontSize = 12.sp) }
                 }
             },
             confirmButton = { TextButton(onClick = { appCategoryPickerTarget = null }) { Text("Kapat", color = theme.primaryAccent) } }
         )
     }
 
-    // 10. HIZLI KİŞİLER YÖNETİMİ
     if (showAddFavContactDialog) {
         AlertDialog(
             onDismissRequest = { showAddFavContactDialog = false },
@@ -1189,16 +1144,13 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                             }
                         }
                     }
-                    if (favoriteContacts.size < MAX_FAVORITE_CONTACTS) {
-                        Button(onClick = { showAddFavContactDialog = false; contactPickerLauncher.launch(null) }, modifier = Modifier.fillMaxWidth()) { Text("+ Rehberden Kişi Seç") }
-                    }
+                    if (favoriteContacts.size < MAX_FAVORITE_CONTACTS) Button(onClick = { showAddFavContactDialog = false; contactPickerLauncher.launch(null) }, modifier = Modifier.fillMaxWidth()) { Text("+ Rehberden Kişi Seç") }
                 }
             },
             confirmButton = { TextButton(onClick = { showAddFavContactDialog = false }) { Text("Kapat", color = theme.primaryAccent) } }
         )
     }
 
-    // 11. NOTLARIM & SESLİ NOT DEŞİFRESİ PENCERESİ
     if (showNotesDialog) {
         var newNote by remember { mutableStateOf("") }
         AlertDialog(
@@ -1214,10 +1166,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                         Spacer(Modifier.width(4.dp))
                         IconButton(onClick = { if (newNote.isNotBlank()) { saveNotesList(listOf(NoteItem(UUID.randomUUID().toString(), newNote.trim(), SimpleDateFormat("d MMM HH:mm", Locale("tr")).format(Date()))) + notesList); newNote = "" } }, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(theme.primaryAccent)) { Icon(Icons.Default.Add, null, tint = Color.White) }
                     }
-                    if (isVoiceNoteProcessing) {
-                        Spacer(Modifier.height(6.dp))
-                        Text("🎙️ Sesli not başlıklandırılıp düzenleniyor...", color = theme.primaryAccent, fontSize = 12.sp)
-                    }
+                    if (isVoiceNoteProcessing) { Spacer(Modifier.height(6.dp)); Text("🎙️ Sesli not düzenleniyor...", color = theme.primaryAccent, fontSize = 12.sp) }
                     Spacer(Modifier.height(10.dp))
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(notesList, key = { it.id }) { note ->
@@ -1233,38 +1182,21 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         )
     }
 
-    // 12. UYGULAMA ARŞİVİ (⭐ Bugün En Sık Kullanılanlar + Kullanım Sayacı + Gizleme)
     if (showAppDrawer) {
         ModalBottomSheet(onDismissRequest = { showAppDrawer = false; searchQuery = "" }, containerColor = theme.cardBg) {
             Column(modifier = Modifier.fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text("Uygulama Arşivi (${allApps.size - hiddenAppPackages.size})", color = theme.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                    if (hiddenAppPackages.isNotEmpty()) {
-                        TextButton(onClick = { showHiddenInDrawer = !showHiddenInDrawer }) {
-                            Text(if (showHiddenInDrawer) "Gizlileri Sakla" else "Gizliler (${hiddenAppPackages.size})", color = theme.primaryAccent, fontSize = 12.sp)
-                        }
-                    }
+                    if (hiddenAppPackages.isNotEmpty()) TextButton(onClick = { showHiddenInDrawer = !showHiddenInDrawer }) { Text(if (showHiddenInDrawer) "Gizlileri Sakla" else "Gizliler (${hiddenAppPackages.size})", color = theme.primaryAccent, fontSize = 12.sp) }
                 }
-
-                // ⭐ Bugün En Sık Kullanılanlar (Ekran Süresi / Giriş Sayacı)
                 if (topUsedApps.isNotEmpty() && searchQuery.isBlank()) {
                     Spacer(Modifier.height(6.dp))
-                    Surface(
-                        color = theme.surfaceBg,
-                        shape = RoundedCornerShape(16.dp),
-                        modifier = Modifier.fillMaxWidth().border(1.dp, theme.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))
-                    ) {
+                    Surface(color = theme.surfaceBg, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth().border(1.dp, theme.primaryAccent.copy(alpha = 0.35f), RoundedCornerShape(16.dp))) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("⭐ Bugün En Sık Kullanılanlar", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceAround) {
                                 topUsedApps.forEach { (app, count) ->
-                                    Column(
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { showAppDrawer = false; launchApp(app.packageName) }
-                                            .padding(4.dp)
-                                    ) {
+                                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { showAppDrawer = false; launchApp(app.packageName) }.padding(4.dp)) {
                                         Image(painter = rememberDrawablePainter(app.icon), contentDescription = app.label, modifier = Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)))
                                         Spacer(Modifier.height(3.dp))
                                         Text(app.label, color = theme.textPrimary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 64.dp))
@@ -1275,15 +1207,10 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                         }
                     }
                 }
-
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(value = searchQuery, onValueChange = { searchQuery = it }, placeholder = { Text("Uygulama ara...", color = theme.textSecondary) }, leadingIcon = { Icon(Icons.Default.Search, null, tint = theme.textSecondary) }, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                 Spacer(Modifier.height(10.dp))
-                val filtered = remember(allApps, searchQuery, hiddenAppPackages, showHiddenInDrawer) {
-                    allApps
-                        .filter { showHiddenInDrawer || !hiddenAppPackages.contains(it.packageName) }
-                        .filter { searchQuery.isBlank() || it.label.contains(searchQuery, true) }
-                }
+                val filtered = remember(allApps, searchQuery, hiddenAppPackages, showHiddenInDrawer) { allApps.filter { (showHiddenInDrawer || !hiddenAppPackages.contains(it.packageName)) && (searchQuery.isBlank() || it.label.contains(searchQuery, true)) } }
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(filtered) { app ->
                         val entry = pinnedAppEntries.find { it.packageName == app.packageName }
@@ -1300,13 +1227,8 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                                     if (isHidden) Text("🙈 Gizli", color = Color(0xFFFF9F0A), fontSize = 11.sp)
                                 }
                             }
-                            IconButton(onClick = { toggleHideApp(app.packageName); Toast.makeText(context, if (isHidden) "${app.label} görünür yapıldı" else "${app.label} gizlendi", Toast.LENGTH_SHORT).show() }) {
-                                Icon(if (isHidden) Icons.Default.Add else Icons.Default.Close, "Gizle/Göster", tint = theme.textSecondary, modifier = Modifier.size(18.dp))
-                            }
-                            IconButton(onClick = {
-                                if (entry == null && selectedCategory != "Tümü") { assignAppToCategory(app.packageName, selectedCategory); Toast.makeText(context, "${app.label} → $selectedCategory", Toast.LENGTH_SHORT).show() }
-                                else appCategoryPickerTarget = app
-                            }) { Icon(if (entry != null) Icons.Filled.Star else Icons.Outlined.StarBorder, null, tint = if (entry != null) Color(0xFFFF9F0A) else theme.textSecondary) }
+                            IconButton(onClick = { toggleHideApp(app.packageName) }) { Icon(if (isHidden) Icons.Default.Add else Icons.Default.Close, "Gizle/Göster", tint = theme.textSecondary, modifier = Modifier.size(18.dp)) }
+                            IconButton(onClick = { if (entry == null && selectedCategory != "Tümü") assignAppToCategory(app.packageName, selectedCategory) else appCategoryPickerTarget = app }) { Icon(if (entry != null) Icons.Filled.Star else Icons.Outlined.StarBorder, null, tint = if (entry != null) Color(0xFFFF9F0A) else theme.textSecondary) }
                         }
                     }
                 }
@@ -1314,7 +1236,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         }
     }
 
-    // 13. WEB KISAYOLU EKLEME
     if (showAddWebDialog) {
         var title by remember { mutableStateOf("") }; var emoji by remember { mutableStateOf("🌐") }; var url by remember { mutableStateOf("") }
         val cats = remember(categoryTabs) { categoryTabs.map { it.name } }
@@ -1344,18 +1265,12 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
         )
     }
 
-    // 14. AYARLAR PENCERESİ
     if (showSettingsDialog) {
-        var tempKey by remember { mutableStateOf(apiKey) }
-        var tempModel by remember { mutableStateOf(selectedModel) }
-        var tempPrompt by remember { mutableStateOf(systemPrompt) }
-        var tempTheme by remember { mutableStateOf(selectedThemeId) }
-        var tempCity by remember { mutableStateOf(cityName) }
-        var tempSpeak by remember { mutableStateOf(autoSpeak) }
-        var tempWall by remember { mutableStateOf(useWallpaper) }
-        var tempSearch by remember { mutableStateOf(enableWebSearch) }
-        var tempWordCard by remember { mutableStateOf(showWordCard) }
-        var tempLang by remember { mutableStateOf(wordLangFilter) }
+        var tempKey by remember { mutableStateOf(apiKey) }; var tempModel by remember { mutableStateOf(selectedModel) }
+        var tempPrompt by remember { mutableStateOf(systemPrompt) }; var tempTheme by remember { mutableStateOf(selectedThemeId) }
+        var tempCity by remember { mutableStateOf(cityName) }; var tempSpeak by remember { mutableStateOf(autoSpeak) }
+        var tempWall by remember { mutableStateOf(useWallpaper) }; var tempSearch by remember { mutableStateOf(enableWebSearch) }
+        var tempWordCard by remember { mutableStateOf(showWordCard) }; var tempLang by remember { mutableStateOf(wordLangFilter) }
         var newLabel by remember { mutableStateOf("") }; var newPrompt by remember { mutableStateOf("") }; var newAuto by remember { mutableStateOf(true) }
 
         AlertDialog(
@@ -1364,12 +1279,10 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
             title = { Text("⚙️ AI Hub Ayarları", color = theme.textPrimary) },
             text = {
                 Column(modifier = Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("🎨 Tema Rengi:", color = theme.primaryAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     APP_THEMES.forEach { t ->
                         Row(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (tempTheme == t.id) theme.primaryAccent.copy(alpha = 0.2f) else theme.surfaceBg).clickable { tempTheme = t.id; selectedThemeId = t.id; prefs.edit().putString("app_theme_id", t.id).apply() }.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Box(Modifier.size(20.dp).clip(CircleShape).background(t.previewColor).border(1.dp, Color.Gray, CircleShape))
-                            Spacer(Modifier.width(10.dp))
-                            Text(t.name, color = theme.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(10.dp)); Text(t.name, color = theme.textPrimary, fontSize = 12.sp, modifier = Modifier.weight(1f))
                             RadioButton(selected = tempTheme == t.id, onClick = { tempTheme = t.id; selectedThemeId = t.id; prefs.edit().putString("app_theme_id", t.id).apply() })
                         }
                     }
@@ -1377,11 +1290,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                     OutlinedTextField(value = tempCity, onValueChange = { tempCity = it }, label = { Text("Şehir") }, singleLine = true, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                     OutlinedTextField(value = tempPrompt, onValueChange = { tempPrompt = it }, label = { Text("Sistem Talimatı") }, maxLines = 2, colors = OutlinedTextFieldDefaults.colors(focusedTextColor = theme.textPrimary, unfocusedTextColor = theme.textPrimary))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("Tümü", "İngilizce", "Latince", "Farsça").forEach { l ->
-                            Surface(color = if (tempLang == l) theme.primaryAccent else theme.surfaceBg, shape = CircleShape, modifier = Modifier.clickable { tempLang = l }) {
-                                Text(l, color = if (tempLang == l) Color.White else theme.textPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp))
-                            }
-                        }
+                        listOf("Tümü", "İngilizce", "Latince", "Farsça").forEach { l -> Surface(color = if (tempLang == l) theme.primaryAccent else theme.surfaceBg, shape = CircleShape, modifier = Modifier.clickable { tempLang = l }) { Text(l, color = if (tempLang == l) Color.White else theme.textPrimary, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)) } }
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Kelime Kartı", color = theme.textPrimary, fontSize = 12.sp); Switch(tempWordCard, { tempWordCard = it }) }
                     FREE_TIER_MODELS.forEach { opt ->
@@ -1394,7 +1303,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Otomatik Sesli Oku", color = theme.textPrimary, fontSize = 12.sp); Switch(tempSpeak, { tempSpeak = it }) }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) { Text("Duvar Kağıdını Göster", color = theme.textPrimary, fontSize = 12.sp); Switch(tempWall, { tempWall = it }) }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { copyToClipboard(exportBackupJson(prefs)); Toast.makeText(context, "Panoya yedeklendi", Toast.LENGTH_SHORT).show() }, modifier = Modifier.weight(1f)) { Text("📋 Yedekle", fontSize = 11.sp) }
+                        OutlinedButton(onClick = { copyToClipboard(exportBackupJson(prefs)) }, modifier = Modifier.weight(1f)) { Text("📋 Yedekle", fontSize = 11.sp) }
                         OutlinedButton(onClick = {
                             val pasted = (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).primaryClip?.getItemAt(0)?.text?.toString()
                             if (!pasted.isNullOrBlank() && importBackupJson(prefs, pasted)) {
@@ -1435,22 +1344,16 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
 @Composable
 fun IosDockIcon(icon: ImageVector, label: String, bgColor: Color, iconTint: Color = Color.White, labelColor: Color = Color.Gray, onClick: () -> Unit, onLongClick: () -> Unit = {}) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.clip(RoundedCornerShape(14.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(horizontal = 4.dp, vertical = 2.dp)) {
-        Box(modifier = Modifier.size(48.dp).shadow(4.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).background(bgColor), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, tint = iconTint, modifier = Modifier.size(24.dp))
-        }
-        Spacer(Modifier.height(3.dp))
-        Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = labelColor)
+        Box(modifier = Modifier.size(48.dp).shadow(4.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).background(bgColor), contentAlignment = Alignment.Center) { Icon(icon, contentDescription = label, tint = iconTint, modifier = Modifier.size(24.dp)) }
+        Spacer(Modifier.height(3.dp)); Text(label, fontSize = 10.sp, fontWeight = FontWeight.Medium, color = labelColor)
     }
 }
 
 @Composable
 fun ControlCenterTile(modifier: Modifier = Modifier, icon: ImageVector, title: String, subtitle: String, isActive: Boolean, activeColor: Color, surfaceColor: Color, textColor: Color, onClick: () -> Unit) {
     Column(modifier = modifier.clip(RoundedCornerShape(16.dp)).background(if (isActive) activeColor.copy(alpha = 0.22f) else surfaceColor).border(1.dp, if (isActive) activeColor else Color.Transparent, RoundedCornerShape(16.dp)).clickable { onClick() }.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(if (isActive) activeColor else Color.Gray.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
-            Icon(icon, null, tint = if (isActive && activeColor == Color(0xFFFFD60A)) Color.Black else Color.White, modifier = Modifier.size(18.dp))
-        }
-        Text(title, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text(subtitle, color = textColor.copy(alpha = 0.7f), fontSize = 10.sp)
+        Box(modifier = Modifier.size(32.dp).clip(CircleShape).background(if (isActive) activeColor else Color.Gray.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = if (isActive && activeColor == Color(0xFFFFD60A)) Color.Black else Color.White, modifier = Modifier.size(18.dp)) }
+        Text(title, color = textColor, fontSize = 12.sp, fontWeight = FontWeight.Bold); Text(subtitle, color = textColor.copy(alpha = 0.7f), fontSize = 10.sp)
     }
 }
 
@@ -1464,12 +1367,9 @@ fun loadDailyAppUsage(prefs: SharedPreferences): Map<String, Int> {
         prefs.edit().putString("app_usage_date_v14", today).putString("app_usage_map_v14", "{}").apply()
         return emptyMap()
     }
-    val raw = prefs.getString("app_usage_map_v14", "{}") ?: "{}"
     return try {
-        val obj = JSONObject(raw)
-        val res = mutableMapOf<String, Int>()
-        obj.keys().forEach { k -> res[k] = obj.optInt(k, 0) }
-        res
+        val obj = JSONObject(prefs.getString("app_usage_map_v14", "{}") ?: "{}")
+        mutableMapOf<String, Int>().apply { obj.keys().forEach { k -> put(k, obj.optInt(k, 0)) } }
     } catch (_: Exception) { emptyMap() }
 }
 
@@ -1481,30 +1381,20 @@ fun recordAppLaunchUsage(prefs: SharedPreferences, pkg: String): Map<String, Int
     return current
 }
 
-fun saveHiddenPackages(prefs: SharedPreferences, set: Set<String>) {
-    prefs.edit().putStringSet("hidden_apps_v13", set).apply()
-}
-
-fun loadHiddenPackages(prefs: SharedPreferences): Set<String> =
-    prefs.getStringSet("hidden_apps_v13", emptySet()) ?: emptySet()
+fun saveHiddenPackages(prefs: SharedPreferences, set: Set<String>) { prefs.edit().putStringSet("hidden_apps_v13", set).apply() }
+fun loadHiddenPackages(prefs: SharedPreferences): Set<String> = prefs.getStringSet("hidden_apps_v13", emptySet()) ?: emptySet()
 
 fun saveCustomDockPackages(prefs: SharedPreferences, list: List<String>) {
-    val arr = JSONArray().apply { list.take(4).forEach { put(it) } }
-    prefs.edit().putString("custom_dock_v12_json", arr.toString()).apply()
+    prefs.edit().putString("custom_dock_v12_json", JSONArray().apply { list.take(4).forEach { put(it) } }.toString()).apply()
 }
 
 fun loadCustomDockPackages(prefs: SharedPreferences): List<String> {
     val raw = prefs.getString("custom_dock_v12_json", null) ?: return listOf("", "", "", "")
-    return try {
-        val arr = JSONArray(raw); val res = mutableListOf("", "", "", "")
-        for (i in 0 until minOf(arr.length(), 4)) res[i] = arr.getString(i)
-        res
-    } catch (_: Exception) { listOf("", "", "", "") }
+    return try { val arr = JSONArray(raw); MutableList(4) { i -> if (i < arr.length()) arr.getString(i) else "" } } catch (_: Exception) { listOf("", "", "", "") }
 }
 
 fun savePinnedAppEntries(prefs: SharedPreferences, list: List<PinnedAppEntry>) {
-    val arr = JSONArray().apply { list.forEach { put(JSONObject().apply { put("packageName", it.packageName); put("category", it.category) }) } }
-    prefs.edit().putString("pinned_apps_v10_json", arr.toString()).apply()
+    prefs.edit().putString("pinned_apps_v10_json", JSONArray().apply { list.forEach { put(JSONObject().apply { put("packageName", it.packageName); put("category", it.category) }) } }.toString()).apply()
 }
 
 fun loadPinnedAppEntries(prefs: SharedPreferences): List<PinnedAppEntry> {
@@ -1516,19 +1406,15 @@ fun loadPinnedAppEntries(prefs: SharedPreferences): List<PinnedAppEntry> {
 }
 
 fun saveCategoryTabs(prefs: SharedPreferences, list: List<CategoryTab>) {
-    val arr = JSONArray().apply { list.forEach { put(JSONObject().apply { put("name", it.name); put("icon", it.icon); put("isBuiltIn", it.isBuiltIn) }) } }
-    prefs.edit().putString("category_tabs_v9_json", arr.toString()).apply()
+    prefs.edit().putString("category_tabs_v9_json", JSONArray().apply { list.forEach { put(JSONObject().apply { put("name", it.name); put("icon", it.icon); put("isBuiltIn", it.isBuiltIn) }) } }.toString()).apply()
 }
 
 fun loadCategoryTabs(prefs: SharedPreferences): List<CategoryTab> {
     val raw = prefs.getString("category_tabs_v9_json", null)
     if (raw != null) return try { val arr = JSONArray(raw); if (arr.length() == 0) getDefaultCategoryTabs() else (0 until arr.length()).map { val o = arr.getJSONObject(it); CategoryTab(o.getString("name"), o.optString("icon", "📁"), o.optBoolean("isBuiltIn", false)) } } catch (_: Exception) { getDefaultCategoryTabs() }
     val base = getDefaultCategoryTabs().toMutableList()
-    prefs.getString("custom_categories_json", null)?.let { r ->
-        try { val a = JSONArray(r); for (i in 0 until a.length()) { val n = a.getString(i); if (base.none { it.name.equals(n, true) }) base.add(CategoryTab(n, "📁", false)) } } catch (_: Exception) {}
-    }
-    saveCategoryTabs(prefs, base)
-    return base
+    prefs.getString("custom_categories_json", null)?.let { r -> try { val a = JSONArray(r); for (i in 0 until a.length()) { val n = a.getString(i); if (base.none { it.name.equals(n, true) }) base.add(CategoryTab(n, "📁", false)) } } catch (_: Exception) {} }
+    saveCategoryTabs(prefs, base); return base
 }
 
 fun evaluateSimpleMath(expr: String): Double? = try {
@@ -1583,10 +1469,7 @@ fun resolvePickedContact(context: Context, uri: Uri): ContactMatch? = try {
             val id = c.getString(c.getColumnIndexOrThrow(ContactsContract.Contacts._ID))
             val name = c.getString(c.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME)) ?: "Kişi"
             context.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.NUMBER), "${ContactsContract.CommonDataKinds.Phone.CONTACT_ID} = ?", arrayOf(id), null)?.use { pc ->
-                if (pc.moveToFirst()) {
-                    val phone = pc.getString(0)?.trim() ?: ""
-                    if (phone.isNotEmpty()) return ContactMatch(name, phone)
-                }
+                if (pc.moveToFirst()) { val phone = pc.getString(0)?.trim() ?: ""; if (phone.isNotEmpty()) return ContactMatch(name, phone) }
             }
         }
     }; null
@@ -1594,24 +1477,17 @@ fun resolvePickedContact(context: Context, uri: Uri): ContactMatch? = try {
 
 fun formatPhoneForWhatsApp(raw: String): String {
     var d = raw.replace(Regex("[^0-9]"), "")
-    if (d.startsWith("00")) d = d.substring(2)
-    else if (d.startsWith("0") && d.length == 11) d = "90" + d.substring(1)
-    else if (d.length == 10 && d.startsWith("5")) d = "90$d"
+    if (d.startsWith("00")) d = d.substring(2) else if (d.startsWith("0") && d.length == 11) d = "90" + d.substring(1) else if (d.length == 10 && d.startsWith("5")) d = "90$d"
     return d
 }
 
 fun normalizeTurkishForSearch(input: String): String = input.lowercase(Locale("tr")).replace('ı', 'i').replace('ğ', 'g').replace('ü', 'u').replace('ş', 's').replace('ö', 'o').replace('ç', 'c').replace(Regex("[^a-z0-9\\s]"), "").trim()
 
 fun findContactByName(context: Context, queryName: String): ContactMatch? = try {
-    val tr = Locale("tr"); val rawL = queryName.lowercase(tr).trim()
-    val stemL = rawL.replace(Regex("(mı|mi|mu|mü|yı|yi|yu|yü|ı|i|u|ü)$"), "")
-    val nQ = normalizeTurkishForSearch(queryName); val nS = normalizeTurkishForSearch(stemL)
-    val list = mutableListOf<ContactMatch>()
+    val tr = Locale("tr"); val rawL = queryName.lowercase(tr).trim(); val stemL = rawL.replace(Regex("(mı|mi|mu|mü|yı|yi|yu|yü|ı|i|u|ü)$"), "")
+    val nQ = normalizeTurkishForSearch(queryName); val nS = normalizeTurkishForSearch(stemL); val list = mutableListOf<ContactMatch>()
     context.contentResolver.query(ContactsContract.CommonDataKinds.Phone.CONTENT_URI, arrayOf(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME, ContactsContract.CommonDataKinds.Phone.NUMBER), null, null, null)?.use { c ->
-        while (c.moveToNext()) {
-            val fn = c.getString(0)?.trim() ?: ""; val num = c.getString(1)?.trim() ?: ""
-            if (fn.isNotEmpty() && num.isNotEmpty()) list.add(ContactMatch(fn, num))
-        }
+        while (c.moveToNext()) { val fn = c.getString(0)?.trim() ?: ""; val num = c.getString(1)?.trim() ?: ""; if (fn.isNotEmpty() && num.isNotEmpty()) list.add(ContactMatch(fn, num)) }
     }
     list.firstOrNull { it.name.lowercase(tr) == rawL }
         ?: list.firstOrNull { val n = normalizeTurkishForSearch(it.name); n == nQ || (nS.length >= 3 && n == nS) || n.startsWith("$nQ ") }
@@ -1619,8 +1495,7 @@ fun findContactByName(context: Context, queryName: String): ContactMatch? = try 
 } catch (_: Exception) { null }
 
 fun saveFavoriteContacts(prefs: SharedPreferences, list: List<FavoriteContact>) {
-    val arr = JSONArray().apply { list.forEach { put(JSONObject().apply { put("id", it.id); put("name", it.name); put("phoneNumber", it.phoneNumber) }) } }
-    prefs.edit().putString("favorite_contacts_json", arr.toString()).apply()
+    prefs.edit().putString("favorite_contacts_json", JSONArray().apply { list.forEach { put(JSONObject().apply { put("id", it.id); put("name", it.name); put("phoneNumber", it.phoneNumber) }) } }.toString()).apply()
 }
 
 fun loadFavoriteContacts(prefs: SharedPreferences): List<FavoriteContact> {
@@ -1689,14 +1564,12 @@ fun scaleBitmapDown(bitmap: Bitmap, maxDim: Int): Bitmap {
 fun loadBitmapFromUri(context: Context, uri: Uri): Bitmap? = try { context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } } catch (_: Exception) { null }
 
 fun bitmapToBase64(bitmap: Bitmap): String {
-    val stream = ByteArrayOutputStream()
-    bitmap.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+    val stream = ByteArrayOutputStream(); bitmap.compress(Bitmap.CompressFormat.JPEG, 80, stream)
     return Base64.encodeToString(stream.toByteArray(), Base64.NO_WRAP)
 }
 
 fun saveQuickChips(prefs: SharedPreferences, list: List<QuickPromptChip>) {
-    val arr = JSONArray().apply { list.forEach { put(JSONObject().apply { put("id", it.id); put("label", it.label); put("promptText", it.promptText); put("sendImmediately", it.sendImmediately) }) } }
-    prefs.edit().putString("quick_chips_json", arr.toString()).apply()
+    prefs.edit().putString("quick_chips_json", JSONArray().apply { list.forEach { put(JSONObject().apply { put("id", it.id); put("label", it.label); put("promptText", it.promptText); put("sendImmediately", it.sendImmediately) }) } }.toString()).apply()
 }
 
 fun loadQuickChips(prefs: SharedPreferences): List<QuickPromptChip> {
@@ -1705,8 +1578,7 @@ fun loadQuickChips(prefs: SharedPreferences): List<QuickPromptChip> {
 }
 
 fun saveNotes(prefs: SharedPreferences, list: List<NoteItem>) {
-    val arr = JSONArray().apply { list.forEach { put(JSONObject().apply { put("id", it.id); put("text", it.text); put("date", it.date) }) } }
-    prefs.edit().putString("notes_json", arr.toString()).apply()
+    prefs.edit().putString("notes_json", JSONArray().apply { list.forEach { put(JSONObject().apply { put("id", it.id); put("text", it.text); put("date", it.date) }) } }.toString()).apply()
 }
 
 fun loadNotes(prefs: SharedPreferences): List<NoteItem> {
@@ -1715,8 +1587,7 @@ fun loadNotes(prefs: SharedPreferences): List<NoteItem> {
 }
 
 fun saveWebShortcuts(prefs: SharedPreferences, list: List<WebShortcut>) {
-    val arr = JSONArray().apply { list.forEach { put(JSONObject().apply { put("id", it.id); put("title", it.title); put("emoji", it.emoji); put("url", it.url); put("category", it.category) }) } }
-    prefs.edit().putString("web_shortcuts_json", arr.toString()).putBoolean("defaults_seeded_v2", true).apply()
+    prefs.edit().putString("web_shortcuts_json", JSONArray().apply { list.forEach { put(JSONObject().apply { put("id", it.id); put("title", it.title); put("emoji", it.emoji); put("url", it.url); put("category", it.category) }) } }.toString()).putBoolean("defaults_seeded_v2", true).apply()
 }
 
 fun loadWebShortcuts(prefs: SharedPreferences): List<WebShortcut> {
@@ -1726,8 +1597,7 @@ fun loadWebShortcuts(prefs: SharedPreferences): List<WebShortcut> {
 }
 
 fun saveChatHistory(prefs: SharedPreferences, messages: List<ChatMessage>) {
-    val arr = JSONArray().apply { messages.takeLast(30).forEach { put(JSONObject().apply { put("text", it.text); put("isUser", it.isUser); put("isSystem", it.isSystem); put("hasImage", it.hasImage); if (it.attachmentName != null) put("attachmentName", it.attachmentName) }) } }
-    prefs.edit().putString("chat_history_json", arr.toString()).apply()
+    prefs.edit().putString("chat_history_json", JSONArray().apply { messages.takeLast(30).forEach { put(JSONObject().apply { put("text", it.text); put("isUser", it.isUser); put("isSystem", it.isSystem); put("hasImage", it.hasImage); if (it.attachmentName != null) put("attachmentName", it.attachmentName) }) } }.toString()).apply()
 }
 
 fun loadChatHistory(prefs: SharedPreferences): List<ChatMessage> {
