@@ -28,10 +28,10 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -691,7 +691,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                 }
             }
 
-            // 3. YATAY KAYDIRMALI (SLIDE) iPHONE ANA EKRAN IZGARASI
+            // 3. YATAY KAYDIRMALI (SLIDE) iPHONE ANA EKRAN IZGARASI (LazyRow Sayfalama)
             Surface(
                 color = glassCardColor,
                 shape = RoundedCornerShape(24.dp),
@@ -741,94 +741,108 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                             isGridExpanded -> 2
                             else -> 1
                         }
-                        val itemsPerPage = 4 * rowsPerPage
-                        val pages = remember(combinedGridItems, itemsPerPage) {
-                            combinedGridItems.chunked(itemsPerPage)
+                        val pages = remember(combinedGridItems, rowsPerPage) {
+                            combinedGridItems.chunked(4 * rowsPerPage)
                         }
-                        val pagerState = rememberPagerState(pageCount = { maxOf(1, pages.size) })
-
-                        LaunchedEffect(selectedCategory, pages.size) {
-                            if (pagerState.currentPage >= pages.size) {
-                                pagerState.scrollToPage(0)
+                        val gridPagerState = rememberLazyListState()
+                        val currentPageIndex by remember {
+                            derivedStateOf {
+                                val firstIdx = gridPagerState.firstVisibleItemIndex
+                                val offset = gridPagerState.firstVisibleItemScrollOffset
+                                if (offset > 220 && firstIdx + 1 < pages.size) firstIdx + 1 else firstIdx
                             }
                         }
 
-                        HorizontalPager(
-                            state = pagerState,
+                        // Kaydırma bırakıldığında en yakın tam sayfaya yumuşak oturtma
+                        LaunchedEffect(gridPagerState.isScrollInProgress, pages.size) {
+                            if (!gridPagerState.isScrollInProgress && pages.isNotEmpty()) {
+                                val target = currentPageIndex.coerceIn(0, pages.lastIndex)
+                                gridPagerState.animateScrollToItem(target)
+                            }
+                        }
+
+                        LaunchedEffect(selectedCategory) {
+                            gridPagerState.scrollToItem(0)
+                        }
+
+                        LazyRow(
+                            state = gridPagerState,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .then(if (!isGeminiPanelOpen) Modifier.weight(1f) else Modifier)
-                        ) { pageIndex ->
-                            val pageItems = pages.getOrElse(pageIndex) { emptyList() }
-                            val rows = pageItems.chunked(4)
-
-                            Column(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                rows.forEach { rowItems ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        rowItems.forEach { item ->
-                                            when (item) {
-                                                is HomeGridItem.App -> {
-                                                    val app = item.app
-                                                    Column(
-                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .clip(RoundedCornerShape(14.dp))
-                                                            .combinedClickable(
-                                                                onClick = { launchApp(app.packageName) },
-                                                                onLongClick = { appCategoryPickerTarget = app }
-                                                            )
-                                                            .padding(vertical = 2.dp)
-                                                    ) {
-                                                        Image(
-                                                            painter = rememberDrawablePainter(app.icon),
-                                                            contentDescription = app.label,
-                                                            modifier = Modifier.size(56.dp).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
-                                                        )
-                                                        Spacer(Modifier.height(5.dp))
-                                                        Text(app.label, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-                                                    }
-                                                }
-                                                is HomeGridItem.Web -> {
-                                                    val web = item.web
-                                                    Column(
-                                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                                        modifier = Modifier
-                                                            .weight(1f)
-                                                            .clip(RoundedCornerShape(14.dp))
-                                                            .combinedClickable(
-                                                                onClick = { openWebUrl(web.url) },
-                                                                onLongClick = { editingWebShortcut = web }
-                                                            )
-                                                            .padding(vertical = 2.dp)
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier.size(56.dp).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(glassSurfaceColor).border(1.dp, theme.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
-                                                            contentAlignment = Alignment.Center
+                        ) {
+                            itemsIndexed(pages) { _, pageItems ->
+                                val rows = pageItems.chunked(4)
+                                Column(
+                                    modifier = Modifier
+                                        .fillParentMaxWidth()
+                                        .padding(vertical = 2.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    rows.forEach { rowItems ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            rowItems.forEach { item ->
+                                                when (item) {
+                                                    is HomeGridItem.App -> {
+                                                        val app = item.app
+                                                        Column(
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clip(RoundedCornerShape(14.dp))
+                                                                .combinedClickable(
+                                                                    onClick = { launchApp(app.packageName) },
+                                                                    onLongClick = { appCategoryPickerTarget = app }
+                                                                )
+                                                                .padding(vertical = 2.dp)
                                                         ) {
-                                                            Text(web.emoji, fontSize = 26.sp)
+                                                            Image(
+                                                                painter = rememberDrawablePainter(app.icon),
+                                                                contentDescription = app.label,
+                                                                modifier = Modifier.size(56.dp).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp))
+                                                            )
+                                                            Spacer(Modifier.height(5.dp))
+                                                            Text(app.label, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                                                         }
-                                                        Spacer(Modifier.height(5.dp))
-                                                        Text(web.title, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                                    }
+                                                    is HomeGridItem.Web -> {
+                                                        val web = item.web
+                                                        Column(
+                                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                                            modifier = Modifier
+                                                                .weight(1f)
+                                                                .clip(RoundedCornerShape(14.dp))
+                                                                .combinedClickable(
+                                                                    onClick = { openWebUrl(web.url) },
+                                                                    onLongClick = { editingWebShortcut = web }
+                                                                )
+                                                                .padding(vertical = 2.dp)
+                                                        ) {
+                                                            Box(
+                                                                modifier = Modifier.size(56.dp).shadow(4.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).background(glassSurfaceColor).border(1.dp, theme.primaryAccent.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+                                                                contentAlignment = Alignment.Center
+                                                            ) {
+                                                                Text(web.emoji, fontSize = 26.sp)
+                                                            }
+                                                            Spacer(Modifier.height(5.dp))
+                                                            Text(web.title, color = theme.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
-                                        repeat(4 - rowItems.size) {
-                                            Spacer(modifier = Modifier.weight(1f))
+                                            repeat(4 - rowItems.size) {
+                                                Spacer(modifier = Modifier.weight(1f))
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // iPhone Tarzı Yatay Sayfa Göstergesi Noktaları (• •)
+                        // Tıklanabilir ve kaydırmayla senkronize sayfa noktaları (• •)
                         if (pages.size > 1) {
                             Spacer(Modifier.height(6.dp))
                             Row(
@@ -837,13 +851,16 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 repeat(pages.size) { dotIdx ->
-                                    val isCurrent = pagerState.currentPage == dotIdx
+                                    val isCurrent = currentPageIndex == dotIdx
                                     Box(
                                         modifier = Modifier
-                                            .padding(horizontal = 3.dp)
-                                            .size(if (isCurrent) 8.dp else 6.dp)
+                                            .padding(horizontal = 4.dp)
+                                            .size(if (isCurrent) 9.dp else 6.dp)
                                             .clip(CircleShape)
                                             .background(if (isCurrent) theme.primaryAccent else theme.textSecondary.copy(alpha = 0.4f))
+                                            .clickable {
+                                                coroutineScope.launch { gridPagerState.animateScrollToItem(dotIdx) }
+                                            }
                                     )
                                 }
                             }
