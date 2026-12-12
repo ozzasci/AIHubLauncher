@@ -644,7 +644,7 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                             Icon(if (isFlashlightOn) Icons.Default.FlashlightOn else Icons.Default.FlashlightOff, "El Feneri", tint = if (isFlashlightOn) Color.Black else theme.textPrimary, modifier = Modifier.size(15.dp))
                         }
                         Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(glassSurfaceColor).border(1.dp, glassBorderColor, CircleShape).clickable { showControlCenter = true }, contentAlignment = Alignment.Center) {
-                            Icon(Icons.Default.Wifi, "Kontrol Merkezi", tint = theme.primaryAccent, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Default.Menu, "Kontrol Merkezi", tint = theme.primaryAccent, modifier = Modifier.size(15.dp))
                         }
                         if (isGeminiPanelOpen && chatMessages.isNotEmpty()) {
                             Box(modifier = Modifier.size(30.dp).clip(CircleShape).background(glassSurfaceColor).border(1.dp, glassBorderColor, CircleShape).clickable { tts?.stop(); chatMessages.clear(); saveChatHistory(prefs, emptyList()) }, contentAlignment = Alignment.Center) {
@@ -753,7 +753,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                             }
                         }
 
-                        // Kaydırma bırakıldığında en yakın tam sayfaya yumuşak oturtma
                         LaunchedEffect(gridPagerState.isScrollInProgress, pages.size) {
                             if (!gridPagerState.isScrollInProgress && pages.isNotEmpty()) {
                                 val target = currentPageIndex.coerceIn(0, pages.lastIndex)
@@ -842,7 +841,6 @@ fun LauncherHomeScreen(sharedText: String? = null, onSharedTextConsumed: () -> U
                             }
                         }
 
-                        // Tıklanabilir ve kaydırmayla senkronize sayfa noktaları (• •)
                         if (pages.size > 1) {
                             Spacer(Modifier.height(6.dp))
                             Row(
